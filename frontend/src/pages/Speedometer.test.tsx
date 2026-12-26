@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { secretKeySigner, type Signer } from "@tollbooth-dpyc/web";
 import { registerPerformantRelay } from "../i18n/index.ts";
 import type { RelayAccount } from "../lib/relay.ts";
-import { PROBE_KIND, type RelayRun } from "../lib/speedometer.ts";
+import { PROBE_KIND, type ProgressListener, type RaceProgress, type RelayRun } from "../lib/speedometer.ts";
 
 const patronSk = generateSecretKey();
 const patronHex = getPublicKey(patronSk);
@@ -41,17 +41,38 @@ vi.mock("../lib/relay.ts", async () => {
   return { ...actual, checkRelayStatus: vi.fn() };
 });
 
+/** Lets a test hold every relay mid-race, after its second ping. */
+const gate = vi.hoisted(() => ({ hold: null as Promise<void> | null }));
+
 vi.mock("../lib/speedometer.ts", async () => {
   const actual = await vi.importActual<typeof import("../lib/speedometer.ts")>("../lib/speedometer.ts");
   return {
     ...actual,
-    raceRelay: vi.fn(async (url: string, events: readonly VerifiedEvent[]): Promise<RelayRun> => ({
-      url,
-      connectMs: 1,
-      readMs: 1,
-      error: null,
-      pings: events.map((_, i) => ({ n: i + 1, writeMs: 2, deliverMs: 3, ok: true, message: "" })),
-    })),
+    raceRelay: vi.fn(
+      async (
+        url: string,
+        events: readonly VerifiedEvent[],
+        _deps?: unknown,
+        onProgress?: ProgressListener,
+      ): Promise<RelayRun> => {
+        const run: RelayRun = { url, connectMs: 1, readMs: 1, error: null, pings: [] };
+        const total = events.length;
+        const report = (stage: RaceProgress["stage"]) =>
+          onProgress?.({ url, stage, total, run: { ...run, pings: [...run.pings] } });
+        report("connecting");
+        report("connected");
+        report("subscribed");
+        for (const [i] of events.entries()) {
+          // PerformantRelay is quicker on the write than the public relays.
+          const fast = url.includes("performant");
+          run.pings.push({ n: i + 1, writeMs: fast ? 124 : 151, deliverMs: fast ? 180 : 220, ok: true, message: "" });
+          report("ping");
+          if (gate.hold && i === 1) await gate.hold;
+        }
+        report("done");
+        return run;
+      },
+    ),
   };
 });
 
@@ -89,6 +110,7 @@ beforeEach(() => {
   state.local = null;
   vi.mocked(checkRelayStatus).mockResolvedValue(account());
   vi.mocked(raceRelay).mockClear();
+  gate.hold = null;
 });
 
 describe("speedometer signer", () => {
@@ -155,7 +177,7 @@ describe("speedometer layout", () => {
   it("shows PerformantRelay as the locked subject, apart from the public competition", async () => {
     show();
     const subject = screen.getByTestId("subject");
-    expect(within(subject).getByText("Testing")).toBeInTheDocument();
+    expect(within(subject).getAllByText("Testing").length).toBeGreaterThan(0);
     expect(within(subject).getByText("PerformantRelay")).toBeInTheDocument();
     expect(within(subject).getByText("performant.tollbooth-dpyc.org")).toBeInTheDocument();
     expect(within(subject).getByText("Always included")).toBeInTheDocument();
@@ -189,5 +211,61 @@ describe("speedometer layout", () => {
       "true",
     );
     expect(screen.getByTestId("race-plan")).toHaveTextContent("Relays: 4 · Pings: 20");
+  });
+});
+
+describe("speedometer live race", () => {
+  it("shows gauges and lap progress while the race is still in flight, then the finish", async () => {
+    let release = () => {};
+    gate.hold = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    show();
+    await waitFor(() => expect(runButton()).toBeEnabled());
+    fireEvent.click(runButton());
+
+    // Mid-race: every relay has reported two pings and is paused there.
+    const live = await screen.findByTestId("live-race");
+    await waitFor(() => expect(live).toHaveAttribute("data-phase", "racing"));
+    await waitFor(() =>
+      expect(within(screen.getByTestId("lane-performant.tollbooth-dpyc.org")).getByText(/^2\/5/)).toBeInTheDocument(),
+    );
+    expect(screen.queryByTestId("results")).toBeNull();
+    expect(screen.queryByTestId("finish")).toBeNull();
+
+    const subject = screen.getByTestId("gauges-subject");
+    const dial = within(subject).getByTestId("gauge-performant.tollbooth-dpyc.org");
+    expect(within(subject).getAllByText("Testing").length).toBeGreaterThan(0);
+    expect(within(dial).getByTestId("readout")).toHaveTextContent("180 ms");
+    expect(within(dial).getByTestId("delivered")).toHaveTextContent("Delivered 100%");
+    expect(within(dial).getByTestId("status")).toHaveTextContent("Lap 3 / 5");
+    expect(within(dial).getAllByTestId("lap-dot").map((d) => d.getAttribute("data-state"))).toEqual([
+      "delivered",
+      "delivered",
+      "pending",
+      "pending",
+      "pending",
+    ]);
+    // Needle swung off the left stop to the latest delivery latency.
+    expect(Number(within(dial).getByTestId("needle").getAttribute("data-angle"))).toBeGreaterThan(-90);
+
+    const competition = screen.getByTestId("gauges-competition");
+    expect(within(competition).getByText("Public competition")).toBeInTheDocument();
+    for (const h of ["relay.damus.io", "nos.lol", "relay.primal.net"]) {
+      expect(within(competition).getByTestId(`gauge-${h}`)).toBeInTheDocument();
+    }
+    expect(within(competition).queryByTestId("gauge-performant.tollbooth-dpyc.org")).toBeNull();
+
+    release();
+    const finish = await screen.findByTestId("finish");
+    expect(finish).toHaveTextContent("PerformantRelay won Write p50 by 27 ms over");
+    expect(finish).toHaveTextContent("every relay delivered 100%");
+    expect(screen.getByTestId("live-race")).toHaveAttribute("data-phase", "done");
+    expect(within(dial).getByTestId("status")).toHaveTextContent("Finished");
+    expect(within(dial).getByTestId("readout")).toHaveTextContent("p50");
+    expect(within(dial).getAllByTestId("lap-dot").every((d) => d.getAttribute("data-state") === "delivered")).toBe(true);
+    const results = screen.getByTestId("results");
+    expect(within(results).getAllByText(/Delivery \(publish → subscriber\)/).length).toBeGreaterThan(0);
+    expect(within(results).getByText("Raw pings")).toBeInTheDocument();
   });
 });

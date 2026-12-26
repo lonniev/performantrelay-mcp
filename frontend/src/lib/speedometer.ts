@@ -4,8 +4,13 @@
  *
  *   connect   socket open
  *   read      REQ → EOSE on a fresh subscription
- *   write     EVENT → OK
- *   deliver   EVENT sent → the same event back on our live subscription
+ *   write     EVENT → OK, on the publisher socket
+ *   deliver   EVENT sent → the same event arriving on a second, subscriber
+ *             socket that is listening for it
+ *
+ * The subscriber is its own connection, as a real recipient's would be, and
+ * its filter is built from the pings themselves: kind 24133, their author,
+ * and the npub named in their p tag.
  *
  * Probes are kind 24133 (NIP-46) addressed to the signed-in patron: ephemeral,
  * so no relay stores them. PerformantRelay admits them two ways:
@@ -56,6 +61,19 @@ export interface RelaySummary {
   successPct: number;
 }
 
+/** Where one relay is in its race, reported as it happens. */
+export type RaceStage = "connecting" | "connected" | "subscribed" | "ping" | "done";
+
+export interface RaceProgress {
+  url: string;
+  stage: RaceStage;
+  /** A snapshot of the run so far; safe for the caller to keep. */
+  run: RelayRun;
+  total: number;
+}
+
+export type ProgressListener = (progress: RaceProgress) => void;
+
 type SocketLike = Pick<WebSocket, "send" | "close" | "readyState"> & {
   onopen: ((ev: Event) => unknown) | null;
   onmessage: ((ev: MessageEvent) => unknown) | null;
@@ -87,6 +105,43 @@ export function probeTemplate(
     tags: [["p", recipientHex]],
     content: `performantrelay speedometer ping ${n} ${crypto.randomUUID()}`,
   };
+}
+
+/**
+ * The subscriber's filter for these pings: their kind, their author, and every
+ * npub their p tags name. When a throwaway key signs, the author and the
+ * recipient differ, so the recipient is read from the events, never assumed
+ * to be the author.
+ */
+export function subscriberFilter(events: readonly VerifiedEvent[]): Record<string, unknown> {
+  const authors = [...new Set(events.map((e) => e.pubkey))];
+  const recipients = [
+    ...new Set(events.flatMap((e) => e.tags.filter((t) => t[0] === "p" && typeof t[1] === "string").map((t) => t[1]))),
+  ];
+  const filter: Record<string, unknown> = {
+    kinds: [PROBE_KIND],
+    authors,
+    since: Math.min(...events.map((e) => e.created_at)) - 5,
+  };
+  if (recipients.length > 0) filter["#p"] = recipients;
+  return filter;
+}
+
+/** NIP-01: does `event` match `filter`? Used by tests and the fake relay. */
+export function matchesFilter(event: Pick<VerifiedEvent, "pubkey" | "kind" | "created_at" | "tags">, filter: Record<string, unknown>): boolean {
+  const list = (v: unknown) => (Array.isArray(v) ? (v as unknown[]) : null);
+  const authors = list(filter.authors);
+  if (authors && !authors.includes(event.pubkey)) return false;
+  const kinds = list(filter.kinds);
+  if (kinds && !kinds.includes(event.kind)) return false;
+  if (typeof filter.since === "number" && event.created_at < filter.since) return false;
+  if (typeof filter.until === "number" && event.created_at > filter.until) return false;
+  for (const [key, values] of Object.entries(filter)) {
+    if (!/^#[a-zA-Z]$/.test(key) || !Array.isArray(values)) continue;
+    const name = key[1];
+    if (!event.tags.some((t) => t[0] === name && values.includes(t[1]))) return false;
+  }
+  return true;
 }
 
 interface Arrival {
@@ -128,30 +183,34 @@ class Inbox {
   }
 }
 
-export async function raceRelay(
-  url: string,
-  events: readonly VerifiedEvent[],
-  deps: RaceDeps = browserDeps(),
-): Promise<RelayRun> {
-  const run: RelayRun = { url, connectMs: null, readMs: null, pings: [], error: null };
+interface Link {
+  ws: SocketLike;
+  inbox: Inbox;
+}
+
+async function openLink(url: string, deps: RaceDeps): Promise<Link | null> {
   const inbox = new Inbox(deps.now);
-  const t0 = deps.now();
   let ws: SocketLike;
   try {
     ws = deps.socket(url);
-  } catch (e) {
-    return { ...run, error: e instanceof Error ? e.message : String(e) };
+  } catch {
+    return null;
   }
   const opened = await new Promise<boolean>((resolve) => {
     const timer = setTimeout(() => resolve(false), deps.timeoutMs);
-    ws.onopen = () => { clearTimeout(timer); resolve(true); };
-    ws.onerror = () => { clearTimeout(timer); resolve(false); };
+    ws.onopen = () => {
+      clearTimeout(timer);
+      resolve(true);
+    };
+    ws.onerror = () => {
+      clearTimeout(timer);
+      resolve(false);
+    };
   });
   if (!opened) {
     ws.close();
-    return { ...run, error: "could not connect" };
+    return null;
   }
-  run.connectMs = deps.now() - t0;
   ws.onmessage = (ev) => {
     try {
       const msg = JSON.parse(String(ev.data));
@@ -161,24 +220,62 @@ export async function raceRelay(
     }
   };
   ws.onclose = () => inbox.failAll();
+  return { ws, inbox };
+}
 
-  const author = events[0]?.pubkey;
+const snapshot = (run: RelayRun): RelayRun => ({ ...run, pings: run.pings.map((p) => ({ ...p })) });
+
+/**
+ * Races one relay: a subscriber socket listens for the pings, then a publisher
+ * socket sends them one at a time. `onProgress` hears every step.
+ */
+export async function raceRelay(
+  url: string,
+  events: readonly VerifiedEvent[],
+  deps?: RaceDeps,
+  onProgress?: ProgressListener,
+): Promise<RelayRun> {
+  deps ??= browserDeps();
+  const run: RelayRun = { url, connectMs: null, readMs: null, pings: [], error: null };
+  const total = events.length;
+  const report = (stage: RaceStage) => {
+    try {
+      onProgress?.({ url, stage, run: snapshot(run), total });
+    } catch {
+      /* a listener's error must not stop the race */
+    }
+  };
+  const finish = (links: (Link | null)[]) => {
+    for (const l of links) l?.ws.close();
+    report("done");
+    return run;
+  };
+
+  report("connecting");
+  const t0 = deps.now();
+  // Subscriber first, so it is listening before anything is published.
+  const [subscriber, publisher] = await Promise.all([openLink(url, deps), openLink(url, deps)]);
+  if (!subscriber || !publisher) return { ...finish([subscriber, publisher]), error: "could not connect" };
+  run.connectMs = deps.now() - t0;
+  report("connected");
+
   const sub = `speed-${Math.random().toString(36).slice(2, 10)}`;
-  const since = Math.min(...events.map((e) => e.created_at)) - 5;
   const readStart = deps.now();
-  ws.send(JSON.stringify(["REQ", sub, { kinds: [PROBE_KIND], authors: [author], "#p": [author], since }]));
-  const eose = await inbox.next((m) => (m[0] === "EOSE" || m[0] === "CLOSED") && m[1] === sub, deps.timeoutMs);
+  const eoseP = subscriber.inbox.next((m) => (m[0] === "EOSE" || m[0] === "CLOSED") && m[1] === sub, deps.timeoutMs);
+  subscriber.ws.send(JSON.stringify(["REQ", sub, subscriberFilter(events)]));
+  const eose = await eoseP;
   if (eose.msg?.[0] === "EOSE") run.readMs = eose.at - readStart;
   else run.error = eose.msg ? `subscription closed: ${String(eose.msg[2] ?? "")}` : "no EOSE";
+  report("subscribed");
 
   for (const [i, event] of events.entries()) {
     const sent = deps.now();
-    const okP = inbox.next((m) => m[0] === "OK" && m[1] === event.id, deps.timeoutMs);
-    const backP = inbox.next(
+    const okP = publisher.inbox.next((m) => m[0] === "OK" && m[1] === event.id, deps.timeoutMs);
+    const backP = subscriber.inbox.next(
       (m) => m[0] === "EVENT" && m[1] === sub && (m[2] as { id?: string } | undefined)?.id === event.id,
       deps.timeoutMs,
     );
-    ws.send(JSON.stringify(["EVENT", event]));
+    publisher.ws.send(JSON.stringify(["EVENT", event]));
     const ok = await okP;
     const accepted = ok.msg?.[2] === true;
     // A refused event is never delivered; don't sit out the timeout for it.
@@ -190,10 +287,10 @@ export async function raceRelay(
       ok: accepted && back.msg !== null,
       message: ok.msg ? String(ok.msg[3] ?? "") : "no OK",
     });
+    report("ping");
   }
-  ws.send(JSON.stringify(["CLOSE", sub]));
-  ws.close();
-  return run;
+  subscriber.ws.send(JSON.stringify(["CLOSE", sub]));
+  return finish([subscriber, publisher]);
 }
 
 export function summarize(run: RelayRun): RelaySummary {

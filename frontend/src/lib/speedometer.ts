@@ -7,9 +7,17 @@
  *   write     EVENT → OK
  *   deliver   EVENT sent → the same event back on our live subscription
  *
- * Probes are kind 24133 (NIP-46) addressed to the signer itself: ephemeral, so
- * no relay stores them, and allowed on PerformantRelay where they are billed
- * to the signed-in patron like any other event.
+ * Probes are kind 24133 (NIP-46) addressed to the signed-in patron: ephemeral,
+ * so no relay stores them. PerformantRelay admits them two ways:
+ *
+ *   - the author is the patron or one of its registered child keys: billed to
+ *     the patron, like any other event;
+ *   - otherwise, a counterparty reply whose p tag names an active patron (and
+ *     is not the author): accepted without billing.
+ *
+ * So a browser that holds no key of the patron's (signed in by DM through
+ * Pricing Studio, on an iPad with no NIP-07 extension) can still race, by
+ * signing with a throwaway key made for the race and naming the patron.
  */
 
 import type { EventTemplate, VerifiedEvent } from "nostr-tools";
@@ -67,11 +75,16 @@ const browserDeps = (): RaceDeps => ({
   timeoutMs: TIMEOUT_MS,
 });
 
-export function probeTemplate(pubkeyHex: string, n: number, createdAt = Math.floor(Date.now() / 1000)): EventTemplate {
+export function probeTemplate(
+  pubkeyHex: string,
+  n: number,
+  createdAt = Math.floor(Date.now() / 1000),
+  recipientHex = pubkeyHex,
+): EventTemplate {
   return {
     kind: PROBE_KIND,
     created_at: createdAt,
-    tags: [["p", pubkeyHex]],
+    tags: [["p", recipientHex]],
     content: `performantrelay speedometer ping ${n} ${crypto.randomUUID()}`,
   };
 }

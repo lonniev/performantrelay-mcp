@@ -1,0 +1,18 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "com.tollbooth-dpyc/performantrelay-mcp",
+  "title": "PerformantRelay",
+  "description": "Buy pay-per-event usage of a zero-spam Nostr relay for NWC, remote signers, gift wraps and DVMs. Tollbooth DPYC™",
+  "websiteUrl": "https://performantrelay.tollbooth-dpyc.com",
+  "version": "0.1.0",
+  "repository": {
+    "url": "https://github.com/lonniev/performantrelay-mcp",
+    "source": "github"
+  },
+  "remotes": [
+    {
+      "type": "streamable-http",
+      "url": "https://performantrelay-mcp.fastmcp.app/mcp"
+    }
+  ]
+}

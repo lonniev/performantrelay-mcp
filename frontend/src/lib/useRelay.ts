@@ -1,0 +1,35 @@
+/** Load-once readers shared by every page that shows the account or the SLA. */
+
+import { useCallback, useEffect, useState } from "react";
+import { checkRelayStatus, getRelayMetrics, type RelayAccount, type RelayMetrics } from "./relay.ts";
+
+export interface Reading<T> {
+  data: T | null;
+  error: string | null;
+  loading: boolean;
+  refresh: () => Promise<void>;
+}
+
+function useReading<T>(read: () => Promise<T>): Reading<T> {
+  const [data, setData] = useState<T | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const refresh = useCallback(async () => {
+    setLoading(true);
+    try {
+      setData(await read());
+      setError(null);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setLoading(false);
+    }
+  }, [read]);
+  useEffect(() => {
+    void refresh();
+  }, [refresh]);
+  return { data, error, loading, refresh };
+}
+
+export const useRelayAccount = (): Reading<RelayAccount> => useReading(checkRelayStatus);
+export const useRelayMetrics = (): Reading<RelayMetrics> => useReading(getRelayMetrics);

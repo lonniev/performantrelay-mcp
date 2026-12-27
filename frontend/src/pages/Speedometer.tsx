@@ -15,7 +15,8 @@ import { RELAY_URL, TRANCHES } from "../lib/relay.ts";
 import {
   DEFAULT_PINGS,
   isRelayUrl,
-  leader,
+  raceLeader,
+  raceTrack,
   probeTemplate,
   PUBLIC_RELAYS,
   raceRelay,
@@ -151,6 +152,7 @@ export default function Speedometer() {
   };
 
   const racing = phase === "racing" || phase === "signing";
+  const finished = phase === "done";
   /** Before any live race (and again only if a race fails to start), show a ghosted sample of the finished cockpit. */
   const preview = phase === "idle";
   const liveShown = order.length > 0 && phase !== "idle";
@@ -164,9 +166,14 @@ export default function Speedometer() {
   const viewTotal = preview ? pings : total;
   const runs = viewOrder.map((u) => viewLive[u]?.run ?? emptyRun(u));
   const summaries = runs.map(summarize);
-  // The leader is whoever leads on full round-trip p50 (publish -> subscriber) among relays that delivered everything so far.
-  const lead = leader(summaries);
-  const finished = phase === "done";
+  // Reliability first: a relay that missed any ping can never lead or win. Among relays that delivered
+  // every ping, the lowest full round-trip p50 (publish -> subscriber) leads; ties go to the lowest total.
+  const entries = viewOrder.map((u) => ({
+    run: viewLive[u]?.run ?? emptyRun(u),
+    done: preview || viewLive[u]?.stage === "done",
+  }));
+  const lead = raceLeader(entries, viewTotal, finished || preview);
+  const track = raceTrack(entries, viewTotal);
   // Default: PerformantRelay during a race; the round-trip winner once finished (PerformantRelay if none delivered).
   const defaultSelection = finished || preview ? (lead ?? RELAY_URL) : RELAY_URL;
   const selected =
@@ -370,8 +377,8 @@ export default function Speedometer() {
             <div className="cockpit-track grid content-start gap-3">
               <RaceTrack
                 order={viewOrder}
-                live={viewLive}
-                total={viewTotal}
+                track={track}
+                summaries={summaries}
                 lead={lead}
                 racing={racing}
                 selected={selected}
@@ -425,19 +432,24 @@ export default function Speedometer() {
   );
 }
 
-/** Horizontal lanes that advance lap by lap, with the live leader marked. */
+/**
+ * Segmented completion-time lanes: each lane is split into one segment per
+ * attempted ping, each segment as wide as that ping's round trip, so a shorter
+ * lane finished sooner. Missed pings are drawn as hatched max-duration penalty
+ * segments, and a relay with any miss can never lead.
+ */
 function RaceTrack({
   order,
-  live,
-  total,
+  track,
+  summaries,
   lead,
   racing,
   selected,
   onSelect,
 }: {
   order: readonly string[];
-  live: Record<string, LiveRelay>;
-  total: number;
+  track: ReturnType<typeof raceTrack>;
+  summaries: readonly RelaySummary[];
   lead: string | null;
   racing: boolean;
   selected: string;
@@ -445,34 +457,75 @@ function RaceTrack({
   onSelect?: (url: string) => void;
 }) {
   const t = useT();
+  const dense = track.lanes.some((l) => l.attempted > 10);
   return (
-    <div className="grid gap-2" data-testid="race-track">
-      <h2 className="flex items-center gap-2 text-sm font-medium">
-        <Flag size={14} aria-hidden />
-        {racing ? t("speed.trackLive") : t("speed.track")}
-      </h2>
+    <div className="grid gap-2" data-testid="race-track" data-penalty-ms={Math.round(track.maxDurationMs)}>
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+        <h2 className="flex items-center gap-2 text-sm font-medium">
+          <Flag size={14} aria-hidden />
+          {racing ? t("speed.trackLive") : t("speed.track")}
+        </h2>
+        <p className="race-legend" data-testid="race-legend">
+          <span>{t("speed.trackLegend")}</span>
+          <span className="race-legend-missed" data-visible={track.anyMissed}>
+            <span className="race-seg race-seg-missed race-legend-swatch" aria-hidden />
+            {t("speed.missed")}
+          </span>
+        </p>
+      </div>
       {order.map((url) => {
-        const run = live[url]?.run ?? emptyRun(url);
-        const s = summarize(run);
-        const share = total ? run.pings.length / total : 0;
+        const lane = track.lanes.find((l) => l.url === url)!;
+        const s = summaries.find((x) => x.url === url);
         const subject = url === RELAY_URL;
         const isSelected = url === selected;
         const laneClass = isSelected ? "race-lane race-lane-pick race-lane-selected" : "race-lane race-lane-pick";
+        const incomplete = lane.missed > 0 || (lane.done && lane.delivered < lane.attempted);
+        const readout = incomplete
+          ? lane.delivered === 0
+            ? `${lane.delivered}/${lane.attempted} · —`
+            : `${lane.delivered}/${lane.attempted} · ${t("speed.missed")}`
+          : `${lane.delivered}/${lane.attempted} · ${formatMs(s?.deliverP50 ?? null)}`;
+        const laneTitle = t("speed.laneTotal", {
+          relay: subject ? "PerformantRelay" : host(url),
+          delivered: lane.delivered,
+          attempted: lane.attempted,
+          ms: formatMs(lane.totalMs),
+        });
         const body = (
           <>
             <span className="flex min-w-0 items-center gap-1 truncate font-mono text-xs" title={url}>
               {url === lead && <Trophy size={12} aria-label={t("speed.leader")} className="shrink-0 text-[var(--tb-accent)]" />}
               {subject ? "PerformantRelay" : host(url)}
             </span>
-            <span className="race-road" aria-hidden>
-              <span
-                className={subject ? "race-car race-car-subject" : "race-car"}
-                style={{ width: `${Math.max(share * 100, 0)}%` }}
-              />
+            <span
+              className={dense ? "race-road race-road-segments race-road-dense" : "race-road race-road-segments"}
+              role="img"
+              aria-label={laneTitle}
+              data-testid={`segments-${host(url)}`}
+              data-width={lane.widthPct.toFixed(2)}
+              data-total-ms={lane.totalMs.toFixed(1)}
+            >
+              {lane.segments
+                .filter((seg) => seg.state !== "pending")
+                .map((seg) => (
+                  <span
+                    key={seg.n}
+                    className={`race-seg race-seg-${seg.state}${subject && seg.state === "delivered" ? " race-seg-subject" : ""}`}
+                    data-state={seg.state}
+                    data-ping={seg.n}
+                    data-ms={seg.ms.toFixed(1)}
+                    style={{ width: `${lane.totalMs > 0 ? (seg.ms / Math.max(...track.lanes.map((l) => l.totalMs), 1)) * 100 : 0}%` }}
+                    title={
+                      seg.state === "missed"
+                        ? t("speed.segMissed", { n: seg.n, ms: formatMs(track.maxDurationMs) })
+                        : t("speed.segDelivered", { n: seg.n, ms: formatMs(seg.ms) })
+                    }
+                  />
+                ))}
               <span className="race-finish" />
             </span>
-            <span className="text-right text-xs tabular-nums">
-              {run.pings.length}/{total} · {formatMs(s.deliverP50)}
+            <span className="text-right text-xs tabular-nums" title={laneTitle} data-testid={`readout-${host(url)}`}>
+              {readout}
             </span>
           </>
         );
@@ -504,8 +557,8 @@ function Finish({ summaries, lead }: { summaries: readonly RelaySummary[]; lead:
   const t = useT();
   if (!lead) {
     return (
-      <p className="finish-callout" data-testid="finish">
-        {t("speed.noCleanWinner")}
+      <p className="finish-callout finish-none" data-testid="finish" data-winner="none">
+        {t("speed.noWinner")}
       </p>
     );
   }

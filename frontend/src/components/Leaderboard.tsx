@@ -14,6 +14,9 @@ import { RELAY_URL, type BoardEntry } from "../lib/relay.ts";
 import { formatMs } from "../lib/stats.ts";
 import { useT } from "../i18n/index.ts";
 
+/** The leaderboard keeps the best five relays. */
+const BOARD_SIZE = 5;
+
 const name = (url: string) => (url === RELAY_URL ? "PerformantRelay" : url.replace(/^wss:\/\//, ""));
 
 /** Gold, silver and bronze for the podium; 4th and 5th wear the plain medal. */
@@ -36,12 +39,13 @@ export default function Leaderboard({
 }) {
   const t = useT();
   const [, zone] = useTimezone();
-  const rows = board ?? [];
+  // The strip shows at most the top five; the heading counts what is actually shown.
+  const rows = (board ?? []).slice(0, BOARD_SIZE);
   return (
     <section className="leaderboard" data-testid="leaderboard" aria-busy={loading || undefined}>
       <div className="leaderboard-head">
         <Trophy size={15} aria-hidden className="text-[var(--tb-accent)]" />
-        <FieldLabel label={t("board.title")} tip={t("board.tip")} />
+        <FieldLabel label={rows.length === 0 ? t("board.titleEmpty") : t("board.title", { count: rows.length })} tip={t("board.tip")} />
         <span className="leaderboard-where" data-testid="board-where">
           {t("board.where")}
         </span>

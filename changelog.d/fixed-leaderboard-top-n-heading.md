@@ -1,0 +1,1 @@
+- The Speedometer leaderboard heading now counts the rows actually shown, so with four relays on the board it reads "Top 4 · last 30 days" instead of a fixed "Top 5"; the strip shows at most five rows. While the board is empty, loading or unavailable, the heading reads "Leaderboard · last 30 days". The fr, es, ja, zh and hi wording needs a native-speaker check.

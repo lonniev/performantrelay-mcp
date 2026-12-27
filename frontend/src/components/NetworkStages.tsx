@@ -15,6 +15,9 @@ export function stageStates(stage: RaceStage | "waiting" | "idle"): Record<Stage
     case "connected":
       return { connect: "done", read: "active", write: "idle", delivery: "idle" };
     case "subscribed":
+    case "ready":
+      return { connect: "done", read: "done", write: "idle", delivery: "idle" };
+    case "warmup":
       return { connect: "done", read: "done", write: "active", delivery: "active" };
     case "ping":
       return { connect: "done", read: "done", write: "active", delivery: "active" };

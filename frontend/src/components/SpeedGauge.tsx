@@ -63,12 +63,18 @@ export default function SpeedGauge({
 }: GaugeProps) {
   const t = useT();
   const done = stage === "done";
-  const status = error
+  const status = stage === "not-started"
+    ? t("speed.notStarted")
+    : error
     ? t("speed.unreachable")
     : stage === "waiting"
       ? t("speed.waiting")
       : stage === "connecting"
         ? t("speed.connecting")
+        : stage === "ready"
+          ? t("speed.ready")
+              : stage === "warmup"
+              ? t("speed.warmup")
         : done
           ? t("speed.finished")
           : pings.length === 0

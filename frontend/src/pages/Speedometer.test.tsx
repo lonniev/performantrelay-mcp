@@ -5,7 +5,7 @@ import { nip19 } from "nostr-tools";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { secretKeySigner, type Signer } from "@tollbooth-dpyc/web";
 import { registerPerformantRelay } from "../i18n/index.ts";
-import type { RelayAccount } from "../lib/relay.ts";
+import type { BoardEntry, RelayAccount, RelayDirectory } from "../lib/relay.ts";
 import { PROBE_KIND, type ProgressListener, type RaceProgress, type RelayRun } from "../lib/speedometer.ts";
 
 const patronSk = generateSecretKey();
@@ -38,7 +38,13 @@ vi.mock("@tollbooth-dpyc/web/react", async () => {
 
 vi.mock("../lib/relay.ts", async () => {
   const actual = await vi.importActual<typeof import("../lib/relay.ts")>("../lib/relay.ts");
-  return { ...actual, checkRelayStatus: vi.fn() };
+  return {
+    ...actual,
+    checkRelayStatus: vi.fn(),
+    discoverPublicRelays: vi.fn(),
+    getRaceLeaderboard: vi.fn(),
+    submitRaceResults: vi.fn(),
+  };
 });
 
 /** Lets a test hold every relay mid-race, after its second ping. */
@@ -76,7 +82,7 @@ vi.mock("../lib/speedometer.ts", async () => {
   };
 });
 
-import { checkRelayStatus } from "../lib/relay.ts";
+import { checkRelayStatus, discoverPublicRelays, getRaceLeaderboard, submitRaceResults } from "../lib/relay.ts";
 import { raceRelay } from "../lib/speedometer.ts";
 import Speedometer, { raceSigner } from "./Speedometer.tsx";
 
@@ -95,6 +101,32 @@ const account = (over: Partial<RelayAccount> = {}): RelayAccount => ({
   ...over,
 });
 
+const directory = (): RelayDirectory => ({
+  success: true,
+  source: "nip66",
+  monitors_answered: 3,
+  discovered: 829,
+  fetched_at: 1_800_000_000,
+  relays: [
+    { url: "wss://relay.snort.social", name: "memlay", monitors: 2, rtt_open_ms: 1189, verified: true },
+    { url: "wss://offchain.pub", name: "offchain.pub", monitors: 1, rtt_open_ms: 2602, verified: true },
+    { url: "wss://relay.primal.net", name: "Primal Public Relay", monitors: 1, rtt_open_ms: 1013, verified: true },
+    { url: "wss://towarzystwo.czas.live", name: "strfry default", monitors: 8, rtt_open_ms: 488, verified: false },
+    { url: "wss://relay.murphy-solutions.com", name: "Murphy Solutions relay", monitors: 8, rtt_open_ms: 536, verified: false },
+  ],
+});
+
+const entry = (rank: number, relay_url: string, p50_ms: number): BoardEntry => ({
+  rank,
+  relay_url,
+  p50_ms,
+  pings: rank === 2 ? 10 : 5,
+  submitter_pubkey: patronHex,
+  submitter_npub: patronNpub,
+  // Dec 27, 2026, midday UTC.
+  recorded_at: 1_798_372_800,
+});
+
 const show = () =>
   render(
     <MemoryRouter initialEntries={["/speedometer"]}>
@@ -110,6 +142,10 @@ beforeEach(() => {
   state.local = null;
   vi.mocked(checkRelayStatus).mockResolvedValue(account());
   vi.mocked(raceRelay).mockClear();
+  vi.mocked(discoverPublicRelays).mockResolvedValue(directory());
+  vi.mocked(getRaceLeaderboard).mockClear().mockResolvedValue({ success: true, size: 5, window_days: 30, board: [] });
+  vi.mocked(submitRaceResults).mockReset();
+  localStorage.clear();
   gate.hold = null;
 });
 
@@ -174,7 +210,7 @@ describe("speedometer signer", () => {
 });
 
 describe("speedometer layout", () => {
-  it("shows PerformantRelay as the locked subject, apart from the public competition", async () => {
+  it("shows PerformantRelay as the locked subject, apart from the three picked competitors", async () => {
     show();
     const subject = screen.getByTestId("subject");
     expect(within(subject).getAllByText("Testing").length).toBeGreaterThan(0);
@@ -188,29 +224,171 @@ describe("speedometer layout", () => {
     const competition = screen.getByTestId("competition");
     expect(within(competition).getByText("Public competition")).toBeInTheDocument();
     expect(within(competition).queryByText("performant.tollbooth-dpyc.org")).toBeNull();
-    for (const host of ["relay.snort.social", "offchain.pub", "relay.primal.net"]) {
-      expect(within(competition).getByRole("button", { name: host })).toHaveAttribute("aria-pressed", "true");
-    }
-    expect(within(competition).getByText("Add a relay to compare")).toBeInTheDocument();
+    expect(within(competition).getAllByTestId("pick").map((p) => p.textContent)).toEqual([
+      "relay.snort.social",
+      "offchain.pub",
+      "relay.primal.net",
+    ]);
+    expect(within(competition).getByRole("button", { name: "Choose relays" })).toBeInTheDocument();
   });
 
-  it("counts the relays and pings the race will run, and follows the toggles", async () => {
+  it("runs only with exactly 3 competitors, picked from the discovered relays", async () => {
     show();
+    await waitFor(() => expect(runButton()).toBeEnabled());
     expect(screen.getByTestId("race-plan")).toHaveTextContent("Relays: 4 · Pings: 5");
-    fireEvent.click(screen.getByRole("button", { name: "offchain.pub" }));
-    expect(screen.getByRole("button", { name: "offchain.pub" })).toHaveAttribute("aria-pressed", "false");
-    expect(screen.getByTestId("race-plan")).toHaveTextContent("Relays: 3 · Pings: 5");
-    fireEvent.click(screen.getByRole("radio", { name: "20" }));
-    expect(screen.getByTestId("race-plan")).toHaveTextContent("Relays: 3 · Pings: 20");
+    fireEvent.click(screen.getByRole("button", { name: "Remove offchain.pub" }));
+    expect(screen.getByTestId("race-plan")).toHaveTextContent("Pick 3 competitors to race");
+    expect(runButton()).toBeDisabled();
+    expect(screen.getAllByTestId("pick-empty")).toHaveLength(1);
 
-    const input = document.getElementById("custom-relay") as HTMLInputElement;
-    fireEvent.change(input, { target: { value: "wss://relay.example" } });
-    fireEvent.click(screen.getByRole("button", { name: "Add" }));
-    expect(within(screen.getByTestId("competition")).getByRole("button", { name: "relay.example" })).toHaveAttribute(
-      "aria-pressed",
-      "true",
-    );
+    fireEvent.click(screen.getByRole("button", { name: "Choose relays" }));
+    const panel = await screen.findByTestId("picker-panel");
+    expect(within(panel).getByTestId("picker-source")).toHaveTextContent("3 NIP-66 relay monitors · 829 race-ready relays");
+    fireEvent.change(within(panel).getByRole("searchbox", { name: "Search relays" }), { target: { value: "murphy" } });
+    expect(within(panel).getAllByRole("checkbox")).toHaveLength(1);
+    fireEvent.click(within(panel).getByRole("checkbox", { name: /relay\.murphy-solutions\.com/ }));
+    expect(within(panel).getByText("3 of 3 chosen")).toBeInTheDocument();
+
+    // A fourth listed relay cannot be ticked while 3 are chosen.
+    fireEvent.change(within(panel).getByRole("searchbox", { name: "Search relays" }), { target: { value: "" } });
+    expect(within(panel).getByRole("checkbox", { name: /towarzystwo/ })).toBeDisabled();
+    fireEvent.click(within(panel).getByRole("button", { name: "Done" }));
+
+    expect(screen.queryByTestId("picker-panel")).toBeNull();
+    fireEvent.click(screen.getByRole("radio", { name: "20" }));
     expect(screen.getByTestId("race-plan")).toHaveTextContent("Relays: 4 · Pings: 20");
+    expect(runButton()).toBeEnabled();
+    fireEvent.click(runButton());
+    await waitFor(() => expect(raceRelay).toHaveBeenCalledTimes(4));
+    expect(vi.mocked(raceRelay).mock.calls.map((c) => c[0])).toEqual([
+      "wss://performant.tollbooth-dpyc.org",
+      "wss://relay.snort.social",
+      "wss://relay.primal.net",
+      "wss://relay.murphy-solutions.com",
+    ]);
+  });
+
+  it("takes at most one of the viewer's own relays, validated, and keeps the picks across a refresh", async () => {
+    const first = show();
+    fireEvent.click(screen.getByRole("button", { name: "Choose relays" }));
+    const panel = await screen.findByTestId("picker-panel");
+    const own = within(panel).getByRole("textbox", { name: /Your own relay/ });
+    const use = within(panel).getByRole("button", { name: "Use" });
+
+    fireEvent.change(own, { target: { value: "https://relay.example" } });
+    fireEvent.click(use);
+    expect(within(panel).getByRole("alert")).toHaveTextContent("Enter a wss:// relay URL");
+    fireEvent.change(own, { target: { value: "wss://performant.tollbooth-dpyc.org/" } });
+    fireEvent.click(use);
+    expect(within(panel).getByRole("alert")).toHaveTextContent("PerformantRelay always races");
+    fireEvent.change(own, { target: { value: "wss://mine.example" } });
+    fireEvent.click(use);
+    expect(within(panel).getByRole("alert")).toHaveTextContent("3 is the limit");
+
+    fireEvent.click(screen.getByRole("button", { name: "Remove relay.primal.net" }));
+    fireEvent.click(use);
+    expect(within(panel).queryByRole("alert")).toBeNull();
+    // A second entry of the viewer's own replaces the first.
+    fireEvent.change(own, { target: { value: "wss://Other.Example/" } });
+    fireEvent.click(use);
+    const picks = within(screen.getByTestId("competition")).getAllByTestId("pick");
+    expect(picks.map((p) => [p.textContent, p.dataset.custom])).toEqual([
+      ["relay.snort.social", "false"],
+      ["offchain.pub", "false"],
+      ["other.example", "true"],
+    ]);
+
+    first.unmount();
+    show();
+    expect(within(screen.getByTestId("competition")).getAllByTestId("pick").map((p) => p.textContent)).toEqual([
+      "relay.snort.social",
+      "offchain.pub",
+      "other.example",
+    ]);
+  });
+
+  it("falls back to the verified relays when discovery is unavailable", async () => {
+    vi.mocked(discoverPublicRelays).mockRejectedValue(new Error("offline"));
+    show();
+    fireEvent.click(screen.getByRole("button", { name: "Choose relays" }));
+    const panel = await screen.findByTestId("picker-panel");
+    await waitFor(() => expect(within(panel).getByTestId("picker-source")).toHaveTextContent("only the verified relays are listed"));
+    expect(within(panel).getAllByRole("checkbox").map((c) => c.getAttribute("title"))).toEqual([
+      "wss://relay.snort.social",
+      "wss://offchain.pub",
+      "wss://relay.primal.net",
+    ]);
+  });
+});
+
+describe("speedometer leaderboard", () => {
+  it("shows the top 5 with medals, p50, pings, a dated year and the submitter, even signed out", async () => {
+    state.signedIn = false;
+    state.npub = "";
+    vi.mocked(getRaceLeaderboard).mockResolvedValue({
+      success: true,
+      size: 5,
+      window_days: 30,
+      board: [
+        entry(1, "wss://performant.tollbooth-dpyc.org", 61.5),
+        entry(2, "wss://relay.snort.social", 103),
+        entry(3, "wss://offchain.pub", 140),
+        entry(4, "wss://relay.primal.net", 162),
+        entry(5, "wss://mine.example", 7.25),
+      ],
+    });
+    show();
+    const rows = await screen.findAllByTestId("board-row");
+    expect(rows).toHaveLength(5);
+    expect(within(rows[0]).getByLabelText("Rank 1").className).toContain("medal-gold");
+    expect(within(rows[1]).getByLabelText("Rank 2").className).toContain("medal-silver");
+    expect(within(rows[2]).getByLabelText("Rank 3").className).toContain("medal-bronze");
+    expect(within(rows[3]).getByLabelText("Rank 4").className).toContain("medal-plain");
+    expect(rows[0]).toHaveTextContent("PerformantRelay");
+    expect(rows[0]).toHaveTextContent("62 ms");
+    expect(rows[4]).toHaveTextContent("7.3 ms");
+    expect(rows[1]).toHaveTextContent("10 pings");
+    expect(rows[0]).toHaveTextContent(/2026/);
+    expect(rows[0]).toHaveTextContent(`${patronNpub.slice(0, 8)}…`);
+    expect(screen.queryByTestId("board-empty")).toBeNull();
+  });
+
+  it("says so when the last 30 days have no results yet", async () => {
+    show();
+    expect(await screen.findByText("No results in the last 30 days yet — run a race")).toBeInTheDocument();
+  });
+
+  it("submits only the race's round trips, then reloads the board with the new rank", async () => {
+    vi.mocked(submitRaceResults).mockResolvedValue({
+      success: true,
+      size: 5,
+      window_days: 30,
+      board: [entry(1, "wss://performant.tollbooth-dpyc.org", 180)],
+      ranked: { "wss://performant.tollbooth-dpyc.org": 1, "wss://relay.snort.social": null },
+    });
+    show();
+    await waitFor(() => expect(runButton()).toBeEnabled());
+    fireEvent.click(runButton());
+    await waitFor(() => expect(submitRaceResults).toHaveBeenCalledTimes(1));
+    const results = vi.mocked(submitRaceResults).mock.calls[0][0];
+    expect(results.map((r) => r.relay_url)).toEqual([
+      "wss://performant.tollbooth-dpyc.org",
+      "wss://relay.snort.social",
+      "wss://offchain.pub",
+      "wss://relay.primal.net",
+    ]);
+    expect(results[0]).toEqual({ relay_url: "wss://performant.tollbooth-dpyc.org", attempted: 5, deliver_ms: [180, 180, 180, 180, 180] });
+    expect(await screen.findByTestId("board-status")).toHaveTextContent("Recorded · PerformantRelay is #1");
+    await waitFor(() => expect(getRaceLeaderboard).toHaveBeenCalledTimes(2));
+  });
+
+  it("keeps the race when the leaderboard refuses the submission", async () => {
+    vi.mocked(submitRaceResults).mockRejectedValue(new Error("rate limited: at most 12 race submissions per hour per npub"));
+    show();
+    await waitFor(() => expect(runButton()).toBeEnabled());
+    fireEvent.click(runButton());
+    expect(await screen.findByTestId("board-status")).toHaveTextContent("Not recorded: rate limited");
+    expect(await screen.findByTestId("finish")).toBeInTheDocument();
   });
 });
 

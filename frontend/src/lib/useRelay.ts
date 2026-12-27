@@ -1,7 +1,16 @@
 /** Load-once readers shared by every page that shows the account or the SLA. */
 
 import { useCallback, useEffect, useState } from "react";
-import { checkRelayStatus, getRelayMetrics, type RelayAccount, type RelayMetrics } from "./relay.ts";
+import {
+  checkRelayStatus,
+  discoverPublicRelays,
+  getRaceLeaderboard,
+  getRelayMetrics,
+  type Leaderboard,
+  type RelayAccount,
+  type RelayDirectory,
+  type RelayMetrics,
+} from "./relay.ts";
 
 export interface Reading<T> {
   data: T | null;
@@ -34,3 +43,5 @@ function useReading<T>(read: () => Promise<T>, enabled = true): Reading<T> {
 /** The signed-in patron's relay account; pass false while signed out to skip the call. */
 export const useRelayAccount = (enabled = true): Reading<RelayAccount> => useReading(checkRelayStatus, enabled);
 export const useRelayMetrics = (): Reading<RelayMetrics> => useReading(getRelayMetrics);
+export const usePublicRelays = (): Reading<RelayDirectory> => useReading(discoverPublicRelays);
+export const useRaceLeaderboard = (): Reading<Leaderboard> => useReading(getRaceLeaderboard);

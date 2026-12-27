@@ -945,6 +945,7 @@ dependencies = [
     { name = "pydantic-settings" },
     { name = "python-dotenv" },
     { name = "tollbooth-dpyc", extra = ["nostr", "telemetry"] },
+    { name = "websockets" },
 ]
 
 [package.optional-dependencies]
@@ -967,6 +968,7 @@ requires-dist = [
     { name = "respx", marker = "extra == 'dev'", specifier = ">=0.22.0" },
     { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.16.0" },
     { name = "tollbooth-dpyc", extras = ["nostr", "telemetry"], specifier = "==0.146.0" },
+    { name = "websockets", specifier = ">=13.0" },
 ]
 provides-extras = ["dev"]
 

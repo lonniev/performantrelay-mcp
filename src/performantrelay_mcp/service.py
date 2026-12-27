@@ -210,3 +210,51 @@ async def get_relay_metrics(client: PerformantRelayClient) -> dict[str, Any]:
         "sats_per_1000_events": msats_per_event,
         "policy": list(PROTOCOL_POLICY),
     }
+
+
+# The Speedometer leaderboard lives on the relay (lonniev/performant-relay leaderboard.ts), which
+# checks every result and keeps only the best five relays of the last 30 days.
+LEADERBOARD_SIZE = 5
+LEADERBOARD_WINDOW_DAYS = 30
+
+
+def _npub(pubkey_hex: str) -> str:
+    from pynostr.key import PublicKey  # type: ignore[import-untyped]
+
+    try:
+        return PublicKey(bytes.fromhex(pubkey_hex)).bech32()
+    except ValueError:
+        return ""
+
+
+def _board(result: dict[str, Any] | None) -> list[dict[str, Any]]:
+    rows = (result or {}).get("board") or []
+    return [{**row, "submitter_npub": _npub(str(row.get("submitter_pubkey") or ""))} for row in rows]
+
+
+async def get_race_leaderboard(client: PerformantRelayClient) -> dict[str, Any]:
+    return {
+        "success": True,
+        "size": LEADERBOARD_SIZE,
+        "window_days": LEADERBOARD_WINDOW_DAYS,
+        "board": _board(await client.leaderboard_top()),
+    }
+
+
+async def submit_race_results(client: PerformantRelayClient, *, npub: str, results: list[dict[str, Any]]) -> dict[str, Any]:
+    """Forward one race's 100%-delivered results under the caller's proven npub.
+
+    The relay recomputes each p50 from the raw round trips and refuses
+    implausible, incomplete, duplicate or rate-limited submissions.
+    """
+    submitter = _patron_hex(npub)
+    if not isinstance(results, list) or not results:
+        raise RelayUsageError("results must list at least one relay result")
+    out = await client.leaderboard_submit(submitter, results)
+    return {
+        "success": True,
+        "ranked": dict((out or {}).get("ranked") or {}),
+        "size": LEADERBOARD_SIZE,
+        "window_days": LEADERBOARD_WINDOW_DAYS,
+        "board": _board(out),
+    }

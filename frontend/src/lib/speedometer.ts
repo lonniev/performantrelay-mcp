@@ -26,6 +26,7 @@
  */
 
 import type { EventTemplate, VerifiedEvent } from "nostr-tools";
+import type { RaceResult } from "./relay.ts";
 import { percentile } from "./stats.ts";
 
 export const PROBE_KIND = 24133;
@@ -437,11 +438,15 @@ export function raceLeader(
   return eligible[0].url;
 }
 
-export function isRelayUrl(value: string): boolean {
-  try {
-    const u = new URL(value.trim());
-    return (u.protocol === "wss:" || u.protocol === "ws:") && u.host.length > 0;
-  } catch {
-    return false;
-  }
+/**
+ * What a finished race can put on the leaderboard: only relays that delivered
+ * every attempted ping, each with the round trip of every ping so the relay
+ * recomputes p50 itself rather than trusting one.
+ */
+export function eligibleResults(runs: readonly RelayRun[], attempted: number): RaceResult[] {
+  return runs.flatMap((run) => {
+    const ms = run.pings.map((p) => (typeof p.deliverMs === "number" && Number.isFinite(p.deliverMs) ? p.deliverMs : null));
+    if (run.pings.length !== attempted || ms.some((m) => m === null)) return [];
+    return [{ relay_url: run.url, attempted, deliver_ms: ms as number[] }];
+  });
 }

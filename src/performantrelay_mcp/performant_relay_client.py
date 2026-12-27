@@ -147,6 +147,12 @@ class PerformantRelayClient:
     async def relay_metrics(self) -> dict[str, Any]:
         return await self.call("relay_metrics", [])
 
+    async def leaderboard_submit(self, submitter_hex: str, results: list[Any]) -> dict[str, Any]:
+        return await self.call("leaderboard_submit", [submitter_hex, results])
+
+    async def leaderboard_top(self) -> dict[str, Any]:
+        return await self.call("leaderboard_top", [])
+
 
 def _error_text(resp: httpx.Response) -> str:
     try:

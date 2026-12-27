@@ -7,14 +7,17 @@ import { generateSecretKey, type VerifiedEvent } from "nostr-tools";
 import { defaultSigner, npubToHex, secretKeySigner, type Signer } from "@tollbooth-dpyc/web";
 import { tourTarget, useSession, useTour } from "@tollbooth-dpyc/web/react";
 import FieldLabel from "../components/FieldLabel.tsx";
+import Leaderboard from "../components/Leaderboard.tsx";
 import LatencyBars, { type BarRow } from "../components/LatencyBars.tsx";
 import NetworkStages from "../components/NetworkStages.tsx";
+import RelayPicker from "../components/RelayPicker.tsx";
 import SpeedGauge from "../components/SpeedGauge.tsx";
 import { formatMs } from "../lib/stats.ts";
-import { RELAY_URL, TRANCHES } from "../lib/relay.ts";
+import { loadPicks, PICK_COUNT, savePicks, type Picks } from "../lib/competitors.ts";
+import { RELAY_URL, submitRaceResults, TRANCHES, type DiscoveredRelay } from "../lib/relay.ts";
 import {
   DEFAULT_PINGS,
-  isRelayUrl,
+  eligibleResults,
   raceLeader,
   raceTrack,
   probeTemplate,
@@ -25,7 +28,7 @@ import {
   type RelayRun,
   type RelaySummary,
 } from "../lib/speedometer.ts";
-import { useRelayAccount } from "../lib/useRelay.ts";
+import { usePublicRelays, useRaceLeaderboard, useRelayAccount } from "../lib/useRelay.ts";
 import { useT } from "../i18n/index.ts";
 
 const PING_CHOICES = [DEFAULT_PINGS, 10, 20] as const;
@@ -58,6 +61,9 @@ interface LiveRelay {
   run: RelayRun;
   stage: RaceStage | "waiting";
 }
+
+/** The verified competitors, listed while relay discovery is loading or unavailable. */
+const VERIFIED: DiscoveredRelay[] = PUBLIC_RELAYS.map((url) => ({ url, name: "", monitors: 0, rtt_open_ms: null, verified: true }));
 
 const emptyRun = (url: string): RelayRun => ({ url, connectMs: null, readMs: null, pings: [], error: null });
 
@@ -96,8 +102,16 @@ export default function Speedometer() {
   const session = useSession();
   const account = useRelayAccount(session.signedIn);
   const patronHex = patronHexOf(session.npub);
-  const [rivals, setRivals] = useState<string[]>([...PUBLIC_RELAYS]);
-  const [custom, setCustom] = useState("");
+  const directory = usePublicRelays();
+  const leaderboard = useRaceLeaderboard();
+  const [picks, setPicksState] = useState<Picks>(loadPicks);
+  const setPicks = (next: Picks) => {
+    setPicksState(next);
+    savePicks(next);
+  };
+  const rivals = picks.relays;
+  /** One line about the last leaderboard submission. */
+  const [boardStatus, setBoardStatus] = useState<string | null>(null);
   const [pings, setPings] = useState<number>(DEFAULT_PINGS);
   const [phase, setPhase] = useState<"idle" | "signing" | "racing" | "done">("idle");
   const [order, setOrder] = useState<string[]>([]);
@@ -109,13 +123,32 @@ export default function Speedometer() {
 
   const funded = account.data ? account.data.funded && account.data.status === "active" : true;
   const busy = phase === "signing" || phase === "racing";
-  const ready = patronHex !== null && funded && !busy;
+  const picked = rivals.length === PICK_COUNT;
+  const ready = patronHex !== null && funded && !busy && picked;
   const relayCount = 1 + rivals.length;
-  const toggle = (url: string) => setRivals((r) => (r.includes(url) ? r.filter((x) => x !== url) : [...r, url]));
-  const addCustom = () => {
-    const url = custom.trim();
-    if (isRelayUrl(url) && url !== RELAY_URL && !rivals.includes(url)) setRivals((r) => [...r, url]);
-    setCustom("");
+
+  /** Puts a finished race's 100%-delivered results on the leaderboard; a failure never spoils the race. */
+  const record = async (runs: RelayRun[], attempted: number) => {
+    const results = eligibleResults(runs, attempted);
+    if (results.length === 0) {
+      setBoardStatus(t("board.notEligible"));
+      return;
+    }
+    setBoardStatus(t("board.submitting"));
+    try {
+      const answer = await submitRaceResults(results);
+      const best = Object.entries(answer.ranked)
+        .flatMap(([url, rank]) => (rank === null ? [] : [{ url, rank }]))
+        .sort((a, b) => a.rank - b.rank)[0];
+      setBoardStatus(
+        best
+          ? t("board.submitted", { relay: best.url === RELAY_URL ? "PerformantRelay" : host(best.url), rank: best.rank })
+          : t("board.submittedUnranked"),
+      );
+      void leaderboard.refresh();
+    } catch (e) {
+      setBoardStatus(t("board.submitFailed", { error: e instanceof Error ? e.message : String(e) }));
+    }
   };
 
   const race = async () => {
@@ -123,6 +156,7 @@ export default function Speedometer() {
     setError(null);
     // A new race clears any manual pick, so the next finish shows the new winner again.
     setSelectedRelayUrl(null);
+    setBoardStatus(null);
     const urls = [RELAY_URL, ...rivals];
     setOrder(urls);
     setTotal(pings);
@@ -136,7 +170,7 @@ export default function Speedometer() {
         events.push(await signer.signEvent(probeTemplate(author, n, undefined, patronHex)));
       }
       setPhase("racing");
-      await Promise.all(
+      const runs = await Promise.all(
         urls.map((url) =>
           raceRelay(url, events, undefined, (p) =>
             setLive((prev) => ({ ...prev, [p.url]: { run: p.run, stage: p.stage } })),
@@ -145,6 +179,7 @@ export default function Speedometer() {
       );
       setPhase("done");
       void account.refresh();
+      void record(runs, pings);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
       setPhase("idle");
@@ -183,7 +218,6 @@ export default function Speedometer() {
   const selectRelay = (url: string) => setSelectedRelayUrl(url);
   const bars = (p50: (s: RelaySummary) => number | null, p95?: (s: RelaySummary) => number | null): BarRow[] =>
     summaries.map((s) => ({ url: s.url, p50: p50(s), p95: p95?.(s), lead: s.url === lead, selected: s.url === selected }));
-  const competition = [...new Set([...PUBLIC_RELAYS, ...rivals])].filter((url) => url !== RELAY_URL);
   const subjectUrls = viewOrder.filter((u) => u === RELAY_URL);
   const rivalUrls = viewOrder.filter((u) => u !== RELAY_URL);
 
@@ -242,45 +276,21 @@ export default function Speedometer() {
             <Gauge size={15} aria-hidden className="text-[var(--tb-accent)]" />
             <span className="font-semibold">PerformantRelay</span>
             <span className="hidden font-mono text-xs text-[var(--tb-muted)] 2xl:inline">{host(RELAY_URL)}</span>
-            <span className="status-badge badge-active inline-flex items-center gap-1">
+            <span className="status-badge badge-active inline-flex items-center gap-1" title={t("speed.always")}>
               <Lock size={12} aria-hidden />
-              {t("speed.always")}
+              <span className="hidden 2xl:inline">{t("speed.always")}</span>
             </span>
           </div>
         </div>
 
-        <div className="cockpit-group" data-testid="competition">
-          <FieldLabel label={t("speed.competition")} tip={t("speed.competitionTip")} />
-          <div className="flex flex-wrap items-center gap-1.5">
-            {competition.map((url) => (
-              <button
-                key={url}
-                type="button"
-                aria-pressed={rivals.includes(url)}
-                className={rivals.includes(url) ? "chip chip-sm chip-on" : "chip chip-sm"}
-                onClick={() => toggle(url)}
-                disabled={busy}
-              >
-                {host(url)}
-              </button>
-            ))}
-            <span className="cockpit-add">
-              <FieldLabel htmlFor="custom-relay" label={t("speed.custom")} tip={t("speed.customTip")} />
-              <input
-                id="custom-relay"
-                className="field field-sm font-mono"
-                placeholder="wss://"
-                spellCheck={false}
-                value={custom}
-                onChange={(e) => setCustom(e.target.value)}
-                onKeyDown={(e) => e.key === "Enter" && addCustom()}
-              />
-              <button type="button" className="chip chip-sm" disabled={!isRelayUrl(custom) || busy} onClick={addCustom}>
-                {t("speed.add")}
-              </button>
-            </span>
-          </div>
-        </div>
+        <RelayPicker
+          picks={picks}
+          onChange={setPicks}
+          relays={directory.data?.relays.length ? directory.data.relays : VERIFIED}
+          directory={directory.data}
+          discoveryFailed={directory.error !== null}
+          disabled={busy}
+        />
 
         <div className="cockpit-group">
           <FieldLabel label={t("speed.pings")} tip={t("speed.pingsTip")} />
@@ -306,9 +316,15 @@ export default function Speedometer() {
             {phase === "signing" ? t("speed.signing", { count: pings }) : phase === "racing" ? t("speed.running") : t("speed.run")}
           </button>
           <span className="text-xs text-[var(--tb-muted)]" data-testid="race-plan">
-            {t("speed.plan", { relays: relayCount, pings })}
+            {picked ? t("speed.plan", { relays: relayCount, pings }) : t("speed.needThree", { count: PICK_COUNT })}
           </span>
         </div>
+        <Leaderboard
+          board={leaderboard.data?.board ?? null}
+          error={leaderboard.error}
+          loading={leaderboard.loading}
+          status={boardStatus}
+        />
         {error && (
           <p className="basis-full text-sm text-[var(--tb-danger)]" role="alert">
             {error}

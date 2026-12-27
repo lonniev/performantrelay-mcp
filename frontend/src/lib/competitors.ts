@@ -50,10 +50,12 @@ export function validPicks(value: unknown): Picks | null {
   return { relays: urls as string[], custom };
 }
 
-/** localStorage can be absent, or throw when site data is blocked; either reads as "nothing stored". */
+/** The page's localStorage. It can be absent, or throw when site data is blocked; either reads as "nothing stored". */
+const storage = (): Storage | undefined => globalThis.localStorage;
+
 export function loadPicks(): Picks {
   try {
-    return validPicks(JSON.parse(globalThis.localStorage?.getItem(PICKS_KEY) || "null")) ?? DEFAULT_PICKS;
+    return validPicks(JSON.parse(storage()?.getItem(PICKS_KEY) || "null")) ?? DEFAULT_PICKS;
   } catch {
     return DEFAULT_PICKS;
   }
@@ -61,7 +63,7 @@ export function loadPicks(): Picks {
 
 export function savePicks(picks: Picks): void {
   try {
-    globalThis.localStorage?.setItem(PICKS_KEY, JSON.stringify(picks));
+    storage()?.setItem(PICKS_KEY, JSON.stringify(picks));
   } catch {
     /* blocked site data: the picks last until the page closes */
   }

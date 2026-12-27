@@ -214,7 +214,21 @@ export const en = {
   "signin.lead": "Sign in with the npub that will pay for relay usage.",
 
   "wallet.title": "Tollbooth credits",
-  "wallet.says": "Relay usage is bought with these credits. Buy credits here, then spend them on the Usage page.",
+  "wallet.says": "Buy a credit tranche here with Lightning, then spend those credits on the Usage page to buy Nostr event capacity. Your authorized keys draw that capacity down as they publish on the relay, and you can replenish it any time.",
+  "wallet.flow.label": "How Tollbooth credits become Nostr events",
+  "wallet.flow.buy.title": "Buy a credit tranche",
+  "wallet.flow.buy.says": "Pay a Lightning invoice here. The sats land in your Tollbooth Credits wallet as a tranche.",
+  "wallet.flow.spend.title": "Buy Nostr event capacity",
+  "wallet.flow.spend.says": "On the Usage page, spend tranched credits on a relay usage tranche: prepaid Nostr event capacity for your npub.",
+  "wallet.flow.use.title": "Post and read Nostr events",
+  "wallet.flow.use.says": "Your npub and its service keys use that capacity on {{relay}}. Billed publishes draw it down; reads and replies to you ride along unbilled.",
+  "wallet.flow.replenish.title": "Replenish any time",
+  "wallet.flow.replenish.says": "Running low? Top up a new credit tranche here and reload your relay budget on Usage, or let your agent replenish over MCP.",
+  "tiles.spark": "Spark",
+  "tiles.ping": "Ping",
+  "tiles.beacon": "Beacon",
+  "tiles.relay": "Relay",
+  "tiles.constellation": "Constellation",
 
   "prices.title": "Prices",
 

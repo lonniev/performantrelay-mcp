@@ -37,7 +37,7 @@ describe("navigation", () => {
     const { default: App } = await import("./App.tsx");
     render(<App />);
     const nav = screen.getByRole("navigation", { name: "Main" });
-    expect(within(nav).getAllByRole("link").map((a) => a.getAttribute("href"))).toEqual(["/sla", "/guide"]);
+    expect(within(nav).getAllByRole("link").map((a) => a.getAttribute("href"))).toEqual(["/sla", "/guide", "/use-cases"]);
     expect(screen.getByRole("link", { name: "Sign in" })).toHaveAttribute("href", "/signin");
     expect(screen.getByRole("link", { name: "Try it for 100 sats" })).toHaveAttribute("href", "/signin");
     expect(screen.queryByTitle("Your Tollbooth credit balance")).toBeNull();
@@ -57,6 +57,7 @@ describe("navigation", () => {
       "/keys",
       "/speedometer",
       "/sla",
+      "/use-cases",
       "/wallet",
     ]);
     const chip = screen.getByTitle("Your Tollbooth credit balance");

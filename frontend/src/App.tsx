@@ -1,6 +1,6 @@
 import { lazy, Suspense, type ReactNode } from "react";
 import { BrowserRouter, Link, Navigate, Route, Routes, useLocation } from "react-router-dom";
-import { Activity, Coins, Gauge, Home, KeyRound, Zap } from "lucide-react";
+import { Activity, Coins, Gauge, Home, KeyRound, Lightbulb, Zap } from "lucide-react";
 import { AppShell, SiteNav, matchesPath, useAppShell, useDebugLog, type SiteNavClassNames } from "@tollbooth-dpyc/web/react";
 import BalanceChip from "./components/BalanceChip.tsx";
 import Overview from "./pages/Overview.tsx";
@@ -15,6 +15,7 @@ const Speedometer = lazy(() => import("./pages/Speedometer.tsx"));
 const WalletPage = lazy(() => import("./pages/Wallet.tsx"));
 const Profile = lazy(() => import("./pages/Profile.tsx"));
 const Prices = lazy(() => import("./pages/Prices.tsx"));
+const UseCases = lazy(() => import("./pages/UseCases.tsx"));
 
 const NAV: SiteNavClassNames = {
   root: "flex flex-wrap items-center gap-2",
@@ -59,11 +60,13 @@ function Nav() {
         { href: "/keys", label: t("nav.keys"), icon: <KeyRound size={16} aria-hidden /> },
         { href: "/speedometer", label: t("nav.speedometer"), icon: <Gauge size={16} aria-hidden /> },
         { href: "/sla", label: t("nav.sla"), icon: <Activity size={16} aria-hidden /> },
+        { href: "/use-cases", label: t("nav.useCases"), icon: <Lightbulb size={16} aria-hidden /> },
         { href: "/wallet", label: t("nav.wallet"), icon: <Coins size={16} aria-hidden /> },
       ]
     : [
         { href: "/sla", label: t("nav.sla"), icon: <Activity size={16} aria-hidden /> },
         { href: "/guide", label: t("nav.guide") },
+        { href: "/use-cases", label: t("nav.useCases"), icon: <Lightbulb size={16} aria-hidden /> },
       ];
   return (
     <header className="border-b border-[var(--tb-line)] bg-[var(--tb-surface)] px-3 py-2 sm:px-4">
@@ -113,6 +116,9 @@ function Footer() {
         <Link to="/prices" className="underline">
           {t("nav.prices")}
         </Link>
+        <Link to="/use-cases" className="underline">
+          {t("nav.useCases")}
+        </Link>
         <a href="https://github.com/lonniev/performantrelay-mcp" className="underline">
           {t("nav.source")}
         </a>
@@ -150,6 +156,7 @@ function Site() {
             <Route path="sla" element={<Sla />} />
             <Route path="guide" element={<Guide />} />
             <Route path="prices" element={<Prices />} />
+            <Route path="use-cases" element={<UseCases />} />
             {SIGNED_IN.map(([path, Page]) => (
               <Route
                 key={path}

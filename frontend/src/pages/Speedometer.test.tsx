@@ -400,7 +400,7 @@ describe("speedometer round-trip scoring and relay selection", () => {
   it("scores the lanes, the Fastest badge and the winner by full round-trip delivery, not by write", async () => {
     await runRoundTripRace();
     // offchain.pub writes fastest (80 ms) but delivered nothing: its lane shows an em dash and it cannot win.
-    expect(screen.getByTestId("lane-offchain.pub")).toHaveTextContent("5/5 · —");
+    expect(screen.getByTestId("lane-offchain.pub")).toHaveTextContent("0/5 · —");
     // Lanes show the round trip (delivery p50), not the write.
     expect(screen.getByTestId("lane-relay.snort.social")).toHaveTextContent("5/5 · 120 ms");
     expect(screen.getByTestId("lane-performant.tollbooth-dpyc.org")).toHaveTextContent("5/5 · 140 ms");
@@ -558,5 +558,124 @@ describe("speedometer sample preview", () => {
     expect(screen.queryByText("Sample preview")).toBeNull();
     expect(screen.getByTestId("live-race")).toHaveAttribute("data-phase", "done");
     expect(screen.getByTestId("lane-performant.tollbooth-dpyc.org")).toHaveTextContent("5/5 · 180 ms");
+  });
+});
+
+/** A race where each relay has its own per-ping deliveries (null = missed). */
+function mockPerPing(byHost: Record<string, readonly (number | null)[]>) {
+  vi.mocked(raceRelay).mockImplementation(async (url, events, _deps, onProgress) => {
+    const host = url.replace(/^wss?:\/\//, "");
+    const ds = byHost[host];
+    const run: RelayRun = { url, connectMs: 50, readMs: 20, error: null, pings: [] };
+    const report = (stage: RaceProgress["stage"]) =>
+      onProgress?.({ url, stage, total: events.length, run: { ...run, pings: [...run.pings] } });
+    report("subscribed");
+    for (const [i] of events.entries()) {
+      const d = ds[i % ds.length];
+      run.pings.push({ n: i + 1, writeMs: 80, deliverMs: d, ok: d !== null, message: "" });
+      report("ping");
+    }
+    report("done");
+    return run;
+  });
+}
+
+const segmentsOf = (host: string) => [...screen.getByTestId(`segments-${host}`).querySelectorAll(".race-seg")];
+const laneWidth = (host: string) => Number(screen.getByTestId(`segments-${host}`).getAttribute("data-width"));
+
+async function pickPings(n: number) {
+  fireEvent.click(screen.getByRole("radio", { name: String(n) }));
+}
+
+describe("segmented race track", () => {
+  for (const n of [5, 10, 20]) {
+    it(`draws ${n} segments per lane for ${n} attempted pings`, async () => {
+      mockPerPing({
+        "performant.tollbooth-dpyc.org": [60, 62, 58, 61, 59],
+        "relay.snort.social": [100, 104, 98, 101, 99],
+        "offchain.pub": [120, 118, 121, 119, 122],
+        "relay.primal.net": [110, 112, 108, 111, 109],
+      });
+      show();
+      await waitFor(() => expect(runButton()).toBeEnabled());
+      await pickPings(n);
+      fireEvent.click(runButton());
+      await screen.findByTestId("finish");
+      for (const h of ["performant.tollbooth-dpyc.org", "relay.snort.social", "offchain.pub", "relay.primal.net"]) {
+        expect(segmentsOf(h)).toHaveLength(n);
+      }
+    });
+  }
+
+  it("draws the faster 5/5 relay's lane strictly shorter than the slower one's", async () => {
+    mockPerPing({
+      "performant.tollbooth-dpyc.org": [58, 62, 60, 67, 63],
+      "relay.snort.social": [110, 118, 121, 115, 126],
+      "offchain.pub": [120, 118, 121, 119, 122],
+      "relay.primal.net": [110, 112, 108, 111, 109],
+    });
+    show();
+    await waitFor(() => expect(runButton()).toBeEnabled());
+    fireEvent.click(runButton());
+    await screen.findByTestId("finish");
+    expect(laneWidth("performant.tollbooth-dpyc.org")).toBeLessThan(laneWidth("relay.snort.social"));
+    expect(laneWidth("offchain.pub")).toBeCloseTo(100);
+    expect(screen.getByTestId("race-legend")).toHaveTextContent("Shorter = faster · 1 segment per ping");
+    expect(screen.getByTestId("finish")).toHaveTextContent("PerformantRelay won");
+  });
+
+  it("draws missed pings as penalty segments and disqualifies that relay even if its delivered pings were faster", async () => {
+    mockPerPing({
+      "performant.tollbooth-dpyc.org": [90, 95, 92, 91, 93],
+      "relay.snort.social": [20, 20, null, 20, 20],
+      "offchain.pub": [120, 118, 121, 119, 122],
+      "relay.primal.net": [110, 112, 108, 111, 109],
+    });
+    show();
+    await waitFor(() => expect(runButton()).toBeEnabled());
+    fireEvent.click(runButton());
+    await screen.findByTestId("finish");
+    const snort = segmentsOf("relay.snort.social");
+    expect(snort.filter((s) => s.getAttribute("data-state") === "missed")).toHaveLength(1);
+    expect(snort[2].getAttribute("data-ms")).toBe("350.0");
+    expect(snort[2].className).toContain("race-seg-missed");
+    expect(screen.getByTestId("readout-relay.snort.social")).toHaveTextContent("4/5 · missed");
+    expect(screen.getByTestId("lane-relay.snort.social").querySelector('[aria-label="Leader"]')).toBeNull();
+    expect(within(screen.getByTestId("gauge-relay.snort.social")).queryByText("Fastest")).toBeNull();
+    expect(screen.getByTestId("lane-performant.tollbooth-dpyc.org").querySelector('[aria-label="Leader"]')).not.toBeNull();
+    expect(screen.getByTestId("finish")).toHaveTextContent("PerformantRelay won");
+    expect(screen.getByTestId("finish")).not.toHaveTextContent("relay.snort.social won");
+  });
+
+  it("shows an honest no-winner banner when no relay delivered 100%", async () => {
+    mockPerPing({
+      "performant.tollbooth-dpyc.org": [90, null, 92, 91, 93],
+      "relay.snort.social": [null, null, null, null, null],
+      "offchain.pub": [120, 118, null, 119, 122],
+      "relay.primal.net": [110, 112, 108, null, 109],
+    });
+    show();
+    await waitFor(() => expect(runButton()).toBeEnabled());
+    fireEvent.click(runButton());
+    await screen.findByTestId("finish");
+    expect(screen.getByTestId("finish")).toHaveTextContent("No relay delivered 100% — no winner");
+    expect(screen.getByTestId("race-track").querySelector('[aria-label="Leader"]')).toBeNull();
+    for (const g of ["performant.tollbooth-dpyc.org", "relay.snort.social", "offchain.pub", "relay.primal.net"]) {
+      expect(within(screen.getByTestId(`gauge-${g}`)).queryByText("Fastest")).toBeNull();
+    }
+    expect(screen.getByTestId("readout-relay.snort.social")).toHaveTextContent("0/5 · —");
+  });
+
+  it("renders proportional segmented bars in the ghosted sample preview", () => {
+    show();
+    const ghost = screen.getByTestId("sample-preview");
+    expect(ghost).toHaveClass("sample-ghost");
+    const pr = within(ghost).getByTestId("segments-performant.tollbooth-dpyc.org");
+    expect(pr.querySelectorAll(".race-seg")).toHaveLength(5);
+    const w = (h: string) => Number(within(ghost).getByTestId(`segments-${h}`).getAttribute("data-width"));
+    expect(w("performant.tollbooth-dpyc.org")).toBeLessThan(w("relay.primal.net"));
+    expect(w("relay.primal.net")).toBeLessThan(w("relay.snort.social"));
+    expect(w("relay.snort.social")).toBeLessThan(w("offchain.pub"));
+    expect(w("offchain.pub")).toBeCloseTo(100);
   });
 });

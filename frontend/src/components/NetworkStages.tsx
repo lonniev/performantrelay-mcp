@@ -10,11 +10,6 @@ export type StageState = "idle" | "active" | "done";
 /** Which network stages are underway, and which are measured, for one relay's progress. */
 export function stageStates(stage: RaceStage | "waiting" | "idle"): Record<StageName, StageState> {
   switch (stage) {
-    case "connecting":
-      return { connect: "active", read: "idle", write: "idle", delivery: "idle" };
-    case "connected":
-      return { connect: "done", read: "active", write: "idle", delivery: "idle" };
-    case "subscribed":
     case "ready":
       return { connect: "done", read: "done", write: "idle", delivery: "idle" };
     case "warmup":
@@ -149,7 +144,7 @@ export default function NetworkStages({
           {t("speed.subscriberLane")}
         </text>
 
-        <Node x={xs[0]} y={top} kind="browser" testId="node-publisher" title={t("speed.browser")} detail={t("speed.publisherWs")} />
+        <Node x={xs[0]} y={top} kind="browser" testId="node-publisher" title={t("speed.mcpHost")} detail={t("speed.publisherWs")} />
         <Arrow x1={xs[0] + W} x2={xs[1]} y={midTop} active={states.connect === "active"} />
         <Node
           x={xs[1]}
@@ -212,7 +207,7 @@ export default function NetworkStages({
           state={states.read}
         />
         <Arrow x1={xs[2]} x2={xs[1] + W} y={midBottom} active={states.read === "active"} />
-        <Node x={xs[1]} y={bottom} kind="browser" testId="node-subscriber" title={t("speed.browser")} detail={t("speed.subscriberWs")} />
+        <Node x={xs[1]} y={bottom} kind="browser" testId="node-subscriber" title={t("speed.mcpHost")} detail={t("speed.subscriberWs")} />
         <text x={xs[0] + 4} y={midBottom + 4} className="stages-detail" fill="var(--tb-muted)">
           {t("speed.readDetail")}
         </text>

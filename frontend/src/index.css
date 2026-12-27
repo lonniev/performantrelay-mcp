@@ -642,6 +642,13 @@ body {
 .leaderboard-head [role="status"] {
   white-space: normal;
 }
+/* "Official races · AWS us-east-1 (Virginia)": the one vantage point every row was measured from. */
+.leaderboard-where {
+  font-size: 0.68rem;
+  color: var(--tb-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .leaderboard-empty {
   font-size: 0.8125rem;
   color: var(--tb-muted);

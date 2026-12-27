@@ -9,10 +9,12 @@ from __future__ import annotations
 import asyncio
 import time
 import uuid
+from datetime import UTC, datetime
 from typing import Any
 
 from tollbooth.npub import npub_to_hex
 
+from performantrelay_mcp import race
 from performantrelay_mcp.errors import RelayRefused, RelayUnavailable, RelayUsageError
 from performantrelay_mcp.key_proof import verify_key_proof
 from performantrelay_mcp.performant_relay_client import PerformantRelayClient
@@ -213,7 +215,8 @@ async def get_relay_metrics(client: PerformantRelayClient) -> dict[str, Any]:
 
 
 # The Speedometer leaderboard lives on the relay (lonniev/performant-relay leaderboard.ts), which
-# checks every result and keeps only the best five relays of the last 30 days.
+# checks every result and keeps only the best five relays of the last 30 days. Every row is a
+# race this service ran itself (run_race) and submitted with the operator key.
 LEADERBOARD_SIZE = 5
 LEADERBOARD_WINDOW_DAYS = 30
 
@@ -241,20 +244,45 @@ async def get_race_leaderboard(client: PerformantRelayClient) -> dict[str, Any]:
     }
 
 
-async def submit_race_results(client: PerformantRelayClient, *, npub: str, results: list[dict[str, Any]]) -> dict[str, Any]:
-    """Forward one race's 100%-delivered results under the caller's proven npub.
+async def _record(client: PerformantRelayClient, submitter: str, results: list[dict[str, Any]]) -> dict[str, Any]:
+    """Puts a race's eligible results on the leaderboard; a refusal never spoils the race."""
+    if not results:
+        return {"recorded": False, "reason": "no relay delivered every ping, so nothing was recorded", "ranked": {}, "board": None}
+    try:
+        out = await client.leaderboard_submit(submitter, results)
+    except (RelayRefused, RelayUnavailable) as exc:
+        return {"recorded": False, "reason": str(exc), "ranked": {}, "board": None}
+    return {"recorded": True, "reason": None, "ranked": dict((out or {}).get("ranked") or {}), "board": _board(out)}
 
-    The relay recomputes each p50 from the raw round trips and refuses
-    implausible, incomplete, duplicate or rate-limited submissions.
-    """
+
+async def run_race(
+    client: PerformantRelayClient,
+    *,
+    npub: str,
+    relays: list[str] | None,
+    pings: int,
+    runner: race.Race,
+    operator_privkey: str | None,
+    resolve: race.Resolver | None = None,
+) -> dict[str, Any]:
+    """Run one race from this host and record it on the leaderboard under the caller's npub."""
     submitter = _patron_hex(npub)
-    if not isinstance(results, list) or not results:
-        raise RelayUsageError("results must list at least one relay result")
-    out = await client.leaderboard_submit(submitter, results)
+    if not operator_privkey:
+        raise RelayUnavailable("the operator Nostr key is not configured, so no race can be signed")
+    if pings not in race.PING_COUNTS:
+        raise RelayUsageError(f"pings must be one of {', '.join(map(str, race.PING_COUNTS))}")
+    urls = race.choose_relays(relays)
+    await race.require_public(urls, resolve)
+    events, warmup = race.sign_probes(operator_privkey, pings)
+    started_at = datetime.now(UTC)
+    lanes = await runner.run(urls, events, warmup)
+    record = await _record(client, submitter, race.eligible_results(lanes, pings))
     return {
         "success": True,
-        "ranked": dict((out or {}).get("ranked") or {}),
-        "size": LEADERBOARD_SIZE,
-        "window_days": LEADERBOARD_WINDOW_DAYS,
-        "board": _board(out),
+        "race_id": uuid.uuid4().hex,
+        "started_at": started_at.isoformat(timespec="seconds"),
+        "pings": pings,
+        "leader": race.leader(lanes, pings),
+        "relays": [race.lane_dict(lane) for lane in lanes],
+        "leaderboard": {"size": LEADERBOARD_SIZE, "window_days": LEADERBOARD_WINDOW_DAYS, **record},
     }

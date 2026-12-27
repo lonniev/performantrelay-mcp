@@ -1,24 +1,19 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
-import { generateSecretKey, getPublicKey, verifyEvent, type VerifiedEvent } from "nostr-tools";
+import { generateSecretKey, getPublicKey } from "nostr-tools";
 import { nip19 } from "nostr-tools";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { secretKeySigner, type Signer } from "@tollbooth-dpyc/web";
 import { registerPerformantRelay } from "../i18n/index.ts";
-import type { BoardEntry, RelayAccount, RelayDirectory } from "../lib/relay.ts";
-import { PROBE_KIND, type ProgressListener, type RaceProgress, type RelayRun } from "../lib/speedometer.ts";
+import type { BoardEntry, RaceLane, RacePing, RaceResult, RelayDirectory } from "../lib/relay.ts";
+import type { Ping, RelayRun } from "../lib/speedometer.ts";
 
 const patronSk = generateSecretKey();
 const patronHex = getPublicKey(patronSk);
 const patronNpub = nip19.npubEncode(patronHex);
+const PERFORMANT = "wss://performant.tollbooth-dpyc.org";
 
 /** How the patron is signed in on this browser. */
-const state = vi.hoisted(() => ({ npub: "", signedIn: true, local: null as Signer | null }));
-
-vi.mock("@tollbooth-dpyc/web", async () => {
-  const actual = await vi.importActual<typeof import("@tollbooth-dpyc/web")>("@tollbooth-dpyc/web");
-  return { ...actual, defaultSigner: () => state.local };
-});
+const state = vi.hoisted(() => ({ npub: "", signedIn: true }));
 
 vi.mock("@tollbooth-dpyc/web/react", async () => {
   const actual = await vi.importActual<typeof import("@tollbooth-dpyc/web/react")>("@tollbooth-dpyc/web/react");
@@ -27,7 +22,7 @@ vi.mock("@tollbooth-dpyc/web/react", async () => {
     useSession: () => ({
       npub: state.npub,
       signedIn: state.signedIn,
-      canSign: state.local !== null,
+      canSign: false,
       notice: "",
       dismissNotice: () => undefined,
       refresh: () => undefined,
@@ -36,86 +31,95 @@ vi.mock("@tollbooth-dpyc/web/react", async () => {
   };
 });
 
+/**
+ * Per-relay behaviour of the mocked MCP race: a finished RelayRun for each
+ * relay the MCP raced (PerformantRelay first). Tests swap it with mockRelay.
+ */
+type LaneImpl = (url: string, pings: number) => RelayRun | Promise<RelayRun>;
+const relayMock = vi.hoisted(() => ({ one: null as null | LaneImpl }));
+
+function defaultRun(url: string, pings: number): RelayRun {
+  // PerformantRelay is quicker on the write than the public relays.
+  const fast = url.includes("performant");
+  return {
+    url,
+    connectMs: 1,
+    readMs: 1,
+    error: null,
+    warmup: { n: 0, writeMs: 1, deliverMs: 1, ok: true, message: "" },
+    pings: Array.from({ length: pings }, (_, i) => ({ n: i + 1, writeMs: fast ? 124 : 151, deliverMs: fast ? 180 : 220, ok: true, message: "" })),
+  };
+}
+
+/** Makes each relay of the mocked race finish as `impl` says. */
+function mockRelay(impl: LaneImpl) {
+  relayMock.one = impl;
+}
+
+const racePing = (p: Ping): RacePing => ({ n: p.n, write_ms: p.writeMs, deliver_ms: p.deliverMs, ok: p.ok, message: p.message });
+const lane = (run: RelayRun): RaceLane => ({
+  url: run.url,
+  not_started: run.notStarted ?? false,
+  error: run.error,
+  connect_ms: run.connectMs,
+  read_ms: run.readMs,
+  warmup: run.warmup ? racePing(run.warmup) : null,
+  pings: run.pings.map(racePing),
+});
+
+/** What the MCP answers: PerformantRelay always first, then the chosen relays, and the board after recording. */
+async function mcpRace(relays: readonly string[], pings: number): Promise<RaceResult> {
+  const urls = [PERFORMANT, ...relays.filter((u) => u !== PERFORMANT)];
+  const runs = await Promise.all(urls.map((u) => (relayMock.one ?? defaultRun)(u, pings)));
+  const clean = runs.filter((r) => !r.notStarted && r.pings.length === pings && r.pings.every((p) => p.deliverMs !== null));
+  return {
+    success: true,
+    race_id: "race-1",
+    started_at: "2026-12-27T17:00:00+00:00",
+    pings,
+    leader: clean[0]?.url ?? null,
+    relays: runs.map(lane),
+    leaderboard: {
+      size: 5,
+      window_days: 30,
+      recorded: clean.length > 0,
+      reason: clean.length > 0 ? null : "no relay delivered every ping, so nothing was recorded",
+      ranked: Object.fromEntries(clean.map((r, i) => [r.url, i === 0 ? 1 : null])),
+      board: clean.length > 0 ? [entry(1, clean[0].url, 180)] : null,
+    },
+  };
+}
+
 vi.mock("../lib/relay.ts", async () => {
   const actual = await vi.importActual<typeof import("../lib/relay.ts")>("../lib/relay.ts");
+  return { ...actual, discoverPublicRelays: vi.fn(), getRaceLeaderboard: vi.fn(), runRace: vi.fn() };
+});
+
+/**
+ * The replay runs on a fake clock, so a race replays at once; a test can hold
+ * it mid-race, once every lane has shown two scored pings.
+ */
+const gate = vi.hoisted(() => ({ hold: null as Promise<void> | null, afterMs: 450 }));
+
+vi.mock("../lib/raceReplay.ts", async () => {
+  const actual = await vi.importActual<typeof import("../lib/raceReplay.ts")>("../lib/raceReplay.ts");
   return {
     ...actual,
-    checkRelayStatus: vi.fn(),
-    discoverPublicRelays: vi.fn(),
-    getRaceLeaderboard: vi.fn(),
-    submitRaceResults: vi.fn(),
+    replayRace: vi.fn((runs: readonly RelayRun[], onFrame: Parameters<typeof actual.replayRace>[1]) => {
+      let now = 0;
+      return actual.replayRace(runs, onFrame, async (ms) => {
+        const before = now;
+        now += ms;
+        if (gate.hold && before <= gate.afterMs && now > gate.afterMs) await gate.hold;
+      });
+    }),
   };
 });
 
-
-/** Per-relay behaviour of the mocked warm race; tests swap it with mockRelay. */
-const relayMock = vi.hoisted(() => ({ one: null as null | ((url: string, events: readonly VerifiedEvent[], onProgress?: ProgressListener) => Promise<RelayRun>) }));
-
-async function mockOne(url: string, events: readonly VerifiedEvent[], onProgress?: ProgressListener): Promise<RelayRun> {
-  if (relayMock.one) return relayMock.one(url, events, onProgress);
-  const run: RelayRun = { url, connectMs: 1, readMs: 1, error: null, pings: [], warmup: null };
-  const total = events.length;
-  const report = (stage: RaceProgress["stage"]) =>
-    onProgress?.({ url, stage, total, run: { ...run, pings: [...run.pings] } });
-  report("connecting");
-  report("connected");
-  report("subscribed");
-  report("ready");
-  run.warmup = { n: 0, writeMs: 1, deliverMs: 1, ok: true, message: "" };
-  report("warmup");
-  for (const [i] of events.entries()) {
-    // PerformantRelay is quicker on the write than the public relays.
-    const fast = url.includes("performant");
-    run.pings.push({ n: i + 1, writeMs: fast ? 124 : 151, deliverMs: fast ? 180 : 220, ok: true, message: "" });
-    report("ping");
-    if (gate.hold && i === 1) await gate.hold;
-  }
-  report("done");
-  return run;
-}
-
-/** Makes each relay of the mocked race behave as `impl` (the old per-relay raceRelay shape). */
-function mockRelay(impl: (url: string, events: readonly VerifiedEvent[], deps: unknown, onProgress?: ProgressListener) => Promise<RelayRun>) {
-  relayMock.one = (url, events, onProgress) => impl(url, events, undefined, onProgress);
-}
-
-/** Lets a test hold every relay mid-race, after its second ping. */
-const gate = vi.hoisted(() => ({ hold: null as Promise<void> | null }));
-
-vi.mock("../lib/speedometer.ts", async () => {
-  const actual = await vi.importActual<typeof import("../lib/speedometer.ts")>("../lib/speedometer.ts");
-  return {
-    ...actual,
-    raceAll: vi.fn(
-      async (
-        urls: readonly string[],
-        events: readonly VerifiedEvent[],
-        _warmup: VerifiedEvent,
-        _deps?: unknown,
-        onProgress?: ProgressListener,
-      ): Promise<RelayRun[]> => Promise.all(urls.map((url) => mockOne(url, events, onProgress))),
-    ),
-  };
-});
-
-import { checkRelayStatus, discoverPublicRelays, getRaceLeaderboard, submitRaceResults } from "../lib/relay.ts";
-import { raceAll } from "../lib/speedometer.ts";
-import Speedometer, { raceSigner } from "./Speedometer.tsx";
+import { discoverPublicRelays, getRaceLeaderboard, runRace } from "../lib/relay.ts";
+import Speedometer from "./Speedometer.tsx";
 
 await registerPerformantRelay();
-
-const account = (over: Partial<RelayAccount> = {}): RelayAccount => ({
-  success: true,
-  relay_url: "wss://performant.tollbooth-dpyc.org",
-  funded: true,
-  status: "active",
-  remaining_sats: 400,
-  estimated_events_remaining: 40000,
-  events_billed: 0,
-  child_keys: [],
-  msats_per_event: 10,
-  ...over,
-});
 
 const directory = (): RelayDirectory => ({
   success: true,
@@ -143,6 +147,8 @@ const entry = (rank: number, relay_url: string, p50_ms: number): BoardEntry => (
   recorded_at: 1_798_372_800,
 });
 
+const RIVALS = ["wss://relay.snort.social", "wss://offchain.pub", "wss://relay.primal.net"];
+
 const show = () =>
   render(
     <MemoryRouter initialEntries={["/speedometer"]}>
@@ -150,80 +156,42 @@ const show = () =>
     </MemoryRouter>,
   );
 
-const runButton = () => screen.getByRole("button", { name: "Run the race" });
+/** The race controls' Run button; the sample banner offers the same race until one runs. */
+const runButton = () =>
+  screen.getAllByRole("button", { name: "Run the race" }).find((b) => !b.closest('[data-testid="sample-preview-banner"]'))!;
 
 beforeEach(() => {
   state.npub = patronNpub;
   state.signedIn = true;
-  state.local = null;
-  vi.mocked(checkRelayStatus).mockResolvedValue(account());
-  vi.mocked(raceAll).mockClear();
   relayMock.one = null;
+  vi.mocked(runRace).mockReset().mockImplementation(mcpRace);
   vi.mocked(discoverPublicRelays).mockResolvedValue(directory());
   vi.mocked(getRaceLeaderboard).mockClear().mockResolvedValue({ success: true, size: 5, window_days: 30, board: [] });
-  vi.mocked(submitRaceResults).mockReset();
   localStorage.clear();
   gate.hold = null;
 });
 
-describe("speedometer signer", () => {
-  it("lets a patron signed in by DM, with no key in the browser, run the race", async () => {
-    // iPad Safari: no NIP-07 extension, no session nsec, signed in through a holder grant.
-    expect(state.local).toBeNull();
-    show();
-    await waitFor(() => expect(checkRelayStatus).toHaveBeenCalled());
-    expect(screen.queryByText(/Sign in with a session key or a Nostr extension/)).toBeNull();
-    await waitFor(() => expect(runButton()).toBeEnabled());
-  });
-
-  it("signs with a throwaway key addressed to the patron when the browser holds no key", async () => {
+describe("speedometer race on the MCP", () => {
+  it("asks the MCP to race the chosen relays; PerformantRelay always races, first", async () => {
     show();
     await waitFor(() => expect(runButton()).toBeEnabled());
     fireEvent.click(runButton());
-    await waitFor(() => expect(raceAll).toHaveBeenCalledTimes(1));
-    const [urls, events] = vi.mocked(raceAll).mock.calls[0];
-    const url = urls[0];
-    expect(url).toBe("wss://performant.tollbooth-dpyc.org");
-    expect(events).toHaveLength(5);
-    for (const e of events) {
-      expect(e.kind).toBe(PROBE_KIND);
-      expect(verifyEvent(e)).toBe(true);
-      expect(e.pubkey).not.toBe(patronHex);
-      expect(e.tags).toContainEqual(["p", patronHex]);
-    }
-    expect(vi.mocked(raceAll).mock.calls[0][0]).toEqual([
-      "wss://performant.tollbooth-dpyc.org",
-      "wss://relay.snort.social",
-      "wss://offchain.pub",
-      "wss://relay.primal.net",
+    await waitFor(() => expect(runRace).toHaveBeenCalledTimes(1));
+    expect(vi.mocked(runRace).mock.calls[0]).toEqual([RIVALS, 5]);
+    expect(await screen.findByTestId("finish")).toBeInTheDocument();
+    expect(screen.getAllByTestId(/^lane-/).map((l) => l.dataset.testid)).toEqual([
+      "lane-performant.tollbooth-dpyc.org",
+      "lane-relay.snort.social",
+      "lane-offchain.pub",
+      "lane-relay.primal.net",
     ]);
   });
 
-  it("keeps using a key the browser holds, still addressed to the patron", async () => {
-    state.local = secretKeySigner(patronSk);
-    expect(raceSigner(state.local)).toEqual({ signer: state.local, throwaway: false });
+  it("needs only a signed-in npub: the MCP signs every ping, so no key or funding is asked for", async () => {
     show();
     await waitFor(() => expect(runButton()).toBeEnabled());
-    fireEvent.click(runButton());
-    await waitFor(() => expect(raceAll).toHaveBeenCalled());
-    const events = vi.mocked(raceAll).mock.calls[0][1];
-    expect(events.every((e) => e.pubkey === patronHex)).toBe(true);
-    expect(events[0].tags).toContainEqual(["p", patronHex]);
-  });
-
-  it("makes a fresh throwaway key when there is no local signer", async () => {
-    const a = raceSigner(null);
-    const b = raceSigner(null);
-    expect(a.throwaway).toBe(true);
-    expect(await a.signer.getPublicKey()).not.toBe(await b.signer.getPublicKey());
-  });
-
-  it("stays disabled, with the funding prompt, when the patron is not funded", async () => {
-    vi.mocked(checkRelayStatus).mockResolvedValue(account({ funded: false, status: "not_funded", remaining_sats: 0 }));
-    show();
-    await screen.findByText(/isn't funded on PerformantRelay/);
-    expect(runButton()).toBeDisabled();
-    expect(screen.getByRole("link", { name: "Buy a 100-sat trial" })).toBeInTheDocument();
+    expect(screen.queryByText(/isn't funded on PerformantRelay/)).toBeNull();
+    expect(screen.getByTestId("board-where")).toHaveTextContent("Races run from AWS us-east-1 (Virginia)");
   });
 });
 
@@ -277,9 +245,8 @@ describe("speedometer layout", () => {
     expect(screen.getByTestId("race-plan")).toHaveTextContent("Relays: 4 · Pings: 20");
     expect(runButton()).toBeEnabled();
     fireEvent.click(runButton());
-    await waitFor(() => expect(raceAll).toHaveBeenCalledTimes(1));
-    expect(vi.mocked(raceAll).mock.calls[0][0]).toEqual([
-      "wss://performant.tollbooth-dpyc.org",
+    await waitFor(() => expect(runRace).toHaveBeenCalledTimes(1));
+    expect(vi.mocked(runRace).mock.calls[0][0]).toEqual([
       "wss://relay.snort.social",
       "wss://relay.primal.net",
       "wss://relay.murphy-solutions.com",
@@ -373,40 +340,46 @@ describe("speedometer leaderboard", () => {
 
   it("says so when the last 30 days have no results yet", async () => {
     show();
-    expect(await screen.findByText("No results in the last 30 days yet — run a race")).toBeInTheDocument();
+    expect(await screen.findByText("No races in the last 30 days yet — run one")).toBeInTheDocument();
   });
 
-  it("submits only the race's round trips, then reloads the board with the new rank", async () => {
-    vi.mocked(submitRaceResults).mockResolvedValue({
-      success: true,
-      size: 5,
-      window_days: 30,
-      board: [entry(1, "wss://performant.tollbooth-dpyc.org", 180)],
-      ranked: { "wss://performant.tollbooth-dpyc.org": 1, "wss://relay.snort.social": null },
-    });
+  it("records every race: the MCP's answer is replayed on the track, then the board reloads with the new rank", async () => {
     show();
     await waitFor(() => expect(runButton()).toBeEnabled());
     fireEvent.click(runButton());
-    await waitFor(() => expect(submitRaceResults).toHaveBeenCalledTimes(1));
-    const results = vi.mocked(submitRaceResults).mock.calls[0][0];
-    expect(results.map((r) => r.relay_url)).toEqual([
-      "wss://performant.tollbooth-dpyc.org",
-      "wss://relay.snort.social",
-      "wss://offchain.pub",
-      "wss://relay.primal.net",
+    expect(await screen.findByTestId("finish")).toBeInTheDocument();
+    expect(segmentsOf("performant.tollbooth-dpyc.org").map((s) => s.getAttribute("data-state"))).toEqual([
+      "warmup",
+      "delivered",
+      "delivered",
+      "delivered",
+      "delivered",
+      "delivered",
     ]);
-    expect(results[0]).toEqual({ relay_url: "wss://performant.tollbooth-dpyc.org", attempted: 5, deliver_ms: [180, 180, 180, 180, 180] });
+    expect(screen.getByTestId("readout-relay.primal.net")).toHaveTextContent("5/5 · 220 ms");
     expect(await screen.findByTestId("board-status")).toHaveTextContent("Recorded · PerformantRelay is #1");
     await waitFor(() => expect(getRaceLeaderboard).toHaveBeenCalledTimes(2));
   });
 
-  it("keeps the race when the leaderboard refuses the submission", async () => {
-    vi.mocked(submitRaceResults).mockRejectedValue(new Error("rate limited: at most 12 race submissions per hour per npub"));
+  it("keeps the race when the leaderboard refuses to record it", async () => {
+    vi.mocked(runRace).mockImplementation(async (relays, pings) => {
+      const out = await mcpRace(relays, pings);
+      return { ...out, leaderboard: { ...out.leaderboard, recorded: false, reason: "results must list 1 to 6 relay results", ranked: {}, board: null } };
+    });
     show();
     await waitFor(() => expect(runButton()).toBeEnabled());
     fireEvent.click(runButton());
-    expect(await screen.findByTestId("board-status")).toHaveTextContent("Not recorded: rate limited");
-    expect(await screen.findByTestId("finish")).toBeInTheDocument();
+    expect(await screen.findByTestId("board-status")).toHaveTextContent("Not recorded: results must list 1 to 6");
+    expect(screen.getByTestId("finish")).toBeInTheDocument();
+  });
+
+  it("shows the MCP's refusal and leaves the controls ready for another race", async () => {
+    vi.mocked(runRace).mockRejectedValue(new Error("run_race: the operator Nostr key is not configured, so no race can be signed"));
+    show();
+    await waitFor(() => expect(runButton()).toBeEnabled());
+    fireEvent.click(runButton());
+    expect(await screen.findByRole("alert")).toHaveTextContent("operator Nostr key is not configured");
+    expect(runButton()).toBeEnabled();
   });
 });
 
@@ -470,7 +443,7 @@ describe("speedometer single-pane cockpit", () => {
   it("never tells the visitor to open DevTools", async () => {
     show();
     expect(document.body.textContent).not.toMatch(/dev\s*tools/i);
-    expect(screen.getByText("Live browser WebSocket benchmark.")).toBeInTheDocument();
+    expect(screen.getByText("PerformantRelay against the relays you pick, raced by the MCP from AWS us-east-1.")).toBeInTheDocument();
     await waitFor(() => expect(runButton()).toBeEnabled());
     fireEvent.click(runButton());
     await screen.findByTestId("finish");
@@ -545,20 +518,14 @@ describe("speedometer single-pane cockpit", () => {
 type Timing = { connect: number; read: number; write: number; deliver: number | null };
 
 function mockTimings(byHost: Record<string, Timing>) {
-  mockRelay(async (url, events, _deps, onProgress) => {
+  mockRelay(async (url, pings) => {
+    const events = Array.from({ length: pings });
     const host = url.replace(/^wss?:\/\//, "");
     const tm = byHost[host];
     const run: RelayRun = { url, connectMs: tm.connect, readMs: tm.read, error: null, pings: [] };
-    const report = (stage: RaceProgress["stage"]) =>
-      onProgress?.({ url, stage, total: events.length, run: { ...run, pings: [...run.pings] } });
-    report("connecting");
-    report("connected");
-    report("subscribed");
     for (const [i] of events.entries()) {
       run.pings.push({ n: i + 1, writeMs: tm.write, deliverMs: tm.deliver, ok: tm.deliver !== null, message: "" });
-      report("ping");
     }
-    report("done");
     return run;
   });
 }
@@ -677,7 +644,7 @@ describe("speedometer round-trip scoring and relay selection", () => {
     fireEvent.click(screen.getByTestId("gauge-relay.primal.net"));
     expect(screen.getByTestId("network-stages")).toHaveAttribute("data-relay", "relay.primal.net");
     fireEvent.click(runButton());
-    await waitFor(() => expect(raceAll).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(runRace).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(screen.getByTestId("live-race")).toHaveAttribute("data-phase", "done"));
     await waitFor(() => expect(screen.getByTestId("network-stages")).toHaveAttribute("data-relay", "relay.snort.social"));
   });
@@ -689,7 +656,7 @@ describe("speedometer sample preview", () => {
     const banner = screen.getByTestId("sample-preview-banner");
     expect(banner).toHaveTextContent("Sample preview");
     expect(banner).toHaveTextContent("These are example timings, not a measurement.");
-    expect(within(banner).getByRole("button", { name: "Run a live race" })).toBeInTheDocument();
+    expect(within(banner).getByRole("button", { name: "Run the race" })).toBeInTheDocument();
     const ghost = screen.getByTestId("sample-preview");
     expect(ghost).toHaveClass("sample-ghost");
     expect(ghost).toHaveAttribute("aria-hidden", "true");
@@ -701,11 +668,10 @@ describe("speedometer sample preview", () => {
     // Lanes in the preview are not buttons, so nothing can be picked before a live race.
     expect(within(ghost).queryAllByRole("button")).toHaveLength(0);
     expect(screen.queryByTestId("live-race")).toBeNull();
-    expect(raceAll).not.toHaveBeenCalled();
+    expect(runRace).not.toHaveBeenCalled();
   });
 
   it("offers visitors Sign in and a starter tranche instead of a run button", async () => {
-    vi.mocked(checkRelayStatus).mockClear();
     state.signedIn = false;
     state.npub = "";
     show();
@@ -713,8 +679,8 @@ describe("speedometer sample preview", () => {
     expect(within(banner).getByRole("link", { name: "Sign in" })).toHaveAttribute("href", "/signin");
     expect(within(banner).getByRole("link", { name: "Buy a 100-sat starter tranche" })).toHaveAttribute("href", "/usage?sats=100");
     expect(screen.getByTestId("sample-preview")).toBeInTheDocument();
-    await new Promise((r) => setTimeout(r, 20));
-    expect(checkRelayStatus).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: "Run the race" })).not.toBeNull();
+    expect(runButton()).toBeDisabled();
   });
 
   it("drops the sample the moment a live race starts, and never shows it again after the finish", async () => {
@@ -723,18 +689,13 @@ describe("speedometer sample preview", () => {
       release = resolve;
     });
     // Earlier cases swap in their own timings; use a race that pauses mid-flight.
-    mockRelay(async (url, events, _deps, onProgress) => {
+    mockRelay(async (url, pings) => {
+    const events = Array.from({ length: pings });
       const fast = url.includes("performant");
       const run: RelayRun = { url, connectMs: 1, readMs: 1, error: null, pings: [] };
-      const report = (stage: RaceProgress["stage"]) =>
-        onProgress?.({ url, stage, total: events.length, run: { ...run, pings: [...run.pings] } });
-      report("subscribed");
       for (const [i] of events.entries()) {
         run.pings.push({ n: i + 1, writeMs: fast ? 124 : 151, deliverMs: fast ? 180 : 220, ok: true, message: "" });
-        report("ping");
-        if (gate.hold && i === 1) await gate.hold;
       }
-      report("done");
       return run;
     });
     show();
@@ -759,19 +720,15 @@ describe("speedometer sample preview", () => {
 
 /** A race where each relay has its own per-ping deliveries (null = missed). */
 function mockPerPing(byHost: Record<string, readonly (number | null)[]>) {
-  mockRelay(async (url, events, _deps, onProgress) => {
+  mockRelay(async (url, pings) => {
+    const events = Array.from({ length: pings });
     const host = url.replace(/^wss?:\/\//, "");
     const ds = byHost[host];
     const run: RelayRun = { url, connectMs: 50, readMs: 20, error: null, pings: [] };
-    const report = (stage: RaceProgress["stage"]) =>
-      onProgress?.({ url, stage, total: events.length, run: { ...run, pings: [...run.pings] } });
-    report("subscribed");
     for (const [i] of events.entries()) {
       const d = ds[i % ds.length];
       run.pings.push({ n: i + 1, writeMs: 80, deliverMs: d, ok: d !== null, message: "" });
-      report("ping");
     }
-    report("done");
     return run;
   });
 }
@@ -877,8 +834,9 @@ describe("segmented race track", () => {
 });
 
 describe("warm race on the Speedometer", () => {
-  it("signs one warm-up ping with the scored pings and shows it as an unscored marker on each lane", async () => {
-    mockRelay(async (url, events, _deps, onProgress) => {
+  it("shows the MCP's warm-up ping as an unscored marker on each lane", async () => {
+    mockRelay(async (url, pings) => {
+    const events = Array.from({ length: pings });
       const run: RelayRun = {
         url,
         connectMs: 300,
@@ -887,20 +845,12 @@ describe("warm race on the Speedometer", () => {
         warmup: { n: 0, writeMs: 140, deliverMs: 150, ok: true, message: "" },
         pings: events.map((_, i) => ({ n: i + 1, writeMs: 60, deliverMs: url.includes("performant") ? 62 : 110, ok: true, message: "" })),
       };
-      onProgress?.({ url, stage: "done", total: events.length, run });
       return run;
     });
     show();
     await waitFor(() => expect(runButton()).toBeEnabled());
     fireEvent.click(runButton());
     await screen.findByTestId("finish");
-    const [, events, warmup] = vi.mocked(raceAll).mock.calls[0];
-    expect(events).toHaveLength(5);
-    expect(warmup.kind).toBe(PROBE_KIND);
-    expect(verifyEvent(warmup)).toBe(true);
-    expect(warmup.pubkey).toBe(events[0].pubkey);
-    expect(warmup.tags).toEqual(events[0].tags);
-    expect(events.map((e) => e.id)).not.toContain(warmup.id);
 
     const segs = segmentsOf("performant.tollbooth-dpyc.org");
     expect(segs.map((s) => s.getAttribute("data-state"))).toEqual(["warmup", "delivered", "delivered", "delivered", "delivered", "delivered"]);
@@ -909,13 +859,11 @@ describe("warm race on the Speedometer", () => {
     expect(screen.getByTestId("segments-performant.tollbooth-dpyc.org")).toHaveAttribute("data-total-ms", "310.0");
     expect(screen.getByTestId("readout-performant.tollbooth-dpyc.org")).toHaveTextContent("5/5 · 62 ms");
     expect(screen.getByTestId("legend-warmup")).toHaveAttribute("data-visible", "true");
-    await waitFor(() => expect(submitRaceResults).toHaveBeenCalled());
-    const results = vi.mocked(submitRaceResults).mock.calls[0][0] as { relay_url: string; deliver_ms: number[] }[];
-    expect(results.find((r) => r.relay_url.includes("performant"))?.deliver_ms).toEqual([62, 62, 62, 62, 62]);
   });
 
   it("marks a relay that could not get ready as not started, without missed-ping penalties", async () => {
-    mockRelay(async (url, events, _deps, onProgress) => {
+    mockRelay(async (url, pings) => {
+    const events = Array.from({ length: pings });
       const down = url.includes("offchain");
       const run: RelayRun = down
         ? { url, connectMs: null, readMs: null, error: "could not connect", pings: [], warmup: null, notStarted: true }
@@ -927,7 +875,6 @@ describe("warm race on the Speedometer", () => {
             warmup: { n: 0, writeMs: 60, deliverMs: 60, ok: true, message: "" },
             pings: events.map((_, i) => ({ n: i + 1, writeMs: 60, deliverMs: 70, ok: true, message: "" })),
           };
-      onProgress?.({ url, stage: down ? "not-started" : "done", total: events.length, run });
       return run;
     });
     show();
@@ -941,10 +888,6 @@ describe("warm race on the Speedometer", () => {
     expect(screen.getByTestId("gauge-offchain.pub")).toHaveTextContent("not started");
     // The relays that started still decide the race.
     expect(screen.getByTestId("finish")).toHaveTextContent("round-trip p50");
-    await waitFor(() => expect(submitRaceResults).toHaveBeenCalled());
-    const results = vi.mocked(submitRaceResults).mock.calls[0][0] as { relay_url: string }[];
-    expect(results.map((r) => r.relay_url)).not.toContain("wss://offchain.pub");
-    expect(results).toHaveLength(3);
   });
 });
 

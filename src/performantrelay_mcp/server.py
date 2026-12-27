@@ -27,7 +27,7 @@ from tollbooth.tool_identity import (
     ToolIdentity,
 )
 
-from performantrelay_mcp import __version__, service
+from performantrelay_mcp import __version__, race, service
 from performantrelay_mcp.config import DEFAULT_RELAY_URL
 from performantrelay_mcp.performant_relay_client import PerformantRelayClient, get_client
 from performantrelay_mcp.relay_discovery import RelayDiscovery
@@ -60,10 +60,13 @@ mcp = FastMCP(
         "performantrelay_revoke_relay_access stops writes from the caller's keys.\n"
         "performantrelay_discover_public_relays is public: race-ready public relays from NIP-66 "
         "monitors, for the Speedometer.\n"
-        "performantrelay_get_race_leaderboard is public: the Speedometer's top 5 relays by "
-        "browser-measured round-trip p50 over the last 30 days.\n"
-        "performantrelay_submit_race_results records one race's 100%-delivered results under "
-        "the caller's proven npub.\n\n"
+        "performantrelay_run_race(relays, pings) runs the Speedometer race from this service's "
+        "host (AWS us-east-1): PerformantRelay, always included, against 1 to 5 wss:// relays you "
+        "choose (default: the verified three), 5, 10 or 20 scored pings. Connections and one unscored warm-up ping "
+        "happen before the timed race. It returns every lane's Connect/Read/Write/Delivery and "
+        "records 100%-delivered lanes on the leaderboard under the caller's proven npub. Free.\n"
+        "performantrelay_get_race_leaderboard is public: the top 5 relays by round-trip p50 over "
+        "the last 30 days, from those races.\n\n"
         "## Using the relay\n"
         "Add wss://performant.tollbooth-dpyc.org to the service's relay list. No SDK is "
         "needed. Events signed by a funded key are billed per event. Gift wraps and "
@@ -84,7 +87,7 @@ GET_RELAY_METRICS_UUID = "3e400bd5-6162-4d08-95f9-9af2a7383490"
 REVOKE_RELAY_ACCESS_UUID = "58df321c-b2f7-4836-a29d-c8c0a275392a"
 DISCOVER_PUBLIC_RELAYS_UUID = "836733fe-7ccc-4129-a9a9-8b80ea3b7dc7"
 GET_RACE_LEADERBOARD_UUID = "107260e3-ad5c-40e2-9700-5c52f79f1a37"
-SUBMIT_RACE_RESULTS_UUID = "6f82cc10-bf07-4922-82f3-364ce734d29d"
+RUN_RACE_UUID = "3a76815e-6b56-4ea1-af6c-3a1a0deb350d"
 
 _DOMAIN_TOOLS = [
     ToolIdentity(
@@ -153,15 +156,15 @@ _DOMAIN_TOOLS = [
         category="free",
         title="Get the Speedometer leaderboard",
         behavior=READS_REMOTE,
-        intent="Public top 5 relays by browser-measured round-trip p50 over the last 30 days",
+        intent="Public top 5 relays by round-trip p50 over the last 30 days, from races this service ran",
     ),
     ToolIdentity(
-        tool_id=SUBMIT_RACE_RESULTS_UUID,
-        capability="submit_race_results",
+        tool_id=RUN_RACE_UUID,
+        capability="run_race",
         category="free",
-        title="Submit Speedometer race results",
+        title="Run a Speedometer race",
         behavior=WRITES_REMOTE,
-        intent="Record one race's 100%-delivered relay results on the leaderboard under the caller's npub",
+        intent="Race PerformantRelay against the relays you choose from this host and record it on the leaderboard",
     ),
 ]
 
@@ -212,6 +215,8 @@ def _client() -> PerformantRelayClient:
 
 # PerformantRelay is always in the race, so it is never offered as a competitor.
 _discovery = RelayDiscovery(exclude=[DEFAULT_RELAY_URL])
+# One race engine over real WebSockets.
+_race = race.Race()
 
 
 @tool
@@ -300,10 +305,11 @@ async def discover_public_relays() -> dict[str, Any]:
 
 @tool
 async def get_race_leaderboard() -> dict[str, Any]:
-    """The Speedometer's top 5 relays by browser-measured round-trip p50 over the last 30 days.
+    """The Speedometer's top 5 relays by round-trip p50 over the last 30 days.
 
-    One row per relay (its best result), from races run by signed-in patrons.
-    Needs no npub.
+    One row per relay (its best result). Every row is a race this service ran
+    from its own host (AWS us-east-1) with run_race, with the npub that asked
+    for it. Needs no npub.
     """
     try:
         return await service.get_race_leaderboard(_client())
@@ -312,19 +318,40 @@ async def get_race_leaderboard() -> dict[str, Any]:
 
 
 @tool
-@runtime.paid_tool(SUBMIT_RACE_RESULTS_UUID)
-async def submit_race_results(results: list[dict[str, Any]], npub: PatronNpub = "") -> dict[str, Any]:
-    """Record one Speedometer race on the leaderboard under your proven npub.
+@runtime.paid_tool(RUN_RACE_UUID)
+async def run_race(
+    relays: list[str] | None = None,
+    pings: int = race.DEFAULT_PINGS,
+    npub: PatronNpub = "",
+) -> dict[str, Any]:
+    """Run a Speedometer race from this service's host (AWS us-east-1) and record it.
 
-    Only relays that delivered every attempted ping are eligible. The relay
-    recomputes p50 from the raw round trips, keeps one row per relay and only
-    the best five of the last 30 days, and limits each npub to 12 races an hour.
+    PerformantRelay races the relays you choose over real WebSockets. Setup is
+    not timed: every relay connects and subscribes (REQ to EOSE) first, then
+    sends one unscored warm-up ping; the race starts once every lane is ready,
+    with all lanes together. A relay that cannot get ready is marked not
+    started. Each lane reports Connect, Read, Write and Delivery (publish to
+    subscriber), and the leader is the lowest Delivery p50 among relays that
+    delivered every ping.
+
+    Every race is recorded: lanes that delivered every ping go on the
+    leaderboard under your npub. Free. A race takes a few seconds and never
+    more than about 40.
 
     Args:
-        results: Up to 4 relay results, each {"relay_url": "wss://...",
-            "attempted": 5, 10 or 20, "deliver_ms": [one round trip in ms per delivered ping]}.
+        relays: 1 to 5 wss:// relay URLs that resolve to public addresses, or
+            omit for the verified three. PerformantRelay always races, first:
+            it is added when left out, and listing it never counts toward the 5.
+        pings: Scored pings per relay: 5, 10 or 20.
     """
-    return await service.submit_race_results(_client(), npub=npub, results=results)
+    return await service.run_race(
+        _client(),
+        npub=npub,
+        relays=relays,
+        pings=pings,
+        runner=_race,
+        operator_privkey=runtime._get_nsec_hex(),
+    )
 
 
 def main() -> None:

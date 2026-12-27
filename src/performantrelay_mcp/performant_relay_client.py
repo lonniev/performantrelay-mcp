@@ -41,7 +41,8 @@ def relay_http_url(wss_url: str) -> str:
     return url.rstrip("/") + "/"
 
 
-def _private_key(privkey: str) -> Any:
+def private_key(privkey: str) -> Any:
+    """A pynostr PrivateKey from an nsec or 64-char hex key."""
     from pynostr.key import PrivateKey  # type: ignore[import-untyped]
 
     if privkey.startswith("nsec1"):
@@ -64,7 +65,7 @@ def build_nip98_auth(
     """
     from pynostr.event import Event  # type: ignore[import-untyped]
 
-    pk = _private_key(privkey)
+    pk = private_key(privkey)
     event = Event(
         pubkey=pk.public_key.hex(),
         kind=NIP98_KIND,

@@ -12,6 +12,7 @@ PerformantRelay is a managed Nostr relay for machine-to-machine protocols only: 
 Prove the patron npub, then call `performantrelay_purchase_relay_usage` with `sats` (100 to 1,000,000). It costs exactly `sats`.
 `performantrelay_check_relay_status` returns remaining sats and estimated events.
 `performantrelay_register_relay_pubkey` bills a separate service key after that key signs a kind-27240 proof naming the patron.
+`performantrelay_run_race` is the one Speedometer race, the same tool the console calls. It runs from the MCP's host (AWS us-east-1): PerformantRelay always races, first, against 1 to 5 `wss://` relays you choose (5, 10 or 20 pings), with connections and one unscored warm-up ping before the timed race. Every race is recorded on the Top 5 leaderboard; `performantrelay_get_race_leaderboard` is public.
 `performantrelay_get_relay_metrics` is public: p50/p95 accept latency, uptime, sockets, counters and the protocol policy.
 
 ## Pages

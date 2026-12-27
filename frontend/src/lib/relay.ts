@@ -144,6 +144,7 @@ export interface BoardEntry {
   relay_url: string;
   p50_ms: number;
   pings: number;
+  /** The npub that asked for the race. */
   submitter_pubkey: string;
   submitter_npub: string;
   recorded_at: number;
@@ -157,26 +158,61 @@ export interface Leaderboard {
   error?: string;
 }
 
-/** One relay's 100%-delivered race: the round trip of every ping, so the relay can recompute p50. */
-export interface RaceResult {
-  relay_url: string;
-  attempted: number;
-  deliver_ms: number[];
-}
-
-export interface SubmitAnswer extends Leaderboard {
-  /** Each submitted relay's rank on the board now, or null when it did not make the top 5. */
-  ranked: Record<string, number | null>;
-}
-
-/** Public: the top 5 relays by browser-measured round-trip p50 over the last 30 days. */
+/** Public: the top 5 relays by round-trip p50 over the last 30 days, from races the MCP ran. */
 export async function getRaceLeaderboard(): Promise<Leaderboard> {
   return refuse(await callTool<Leaderboard>("get_race_leaderboard", {}, { bestEffort: true }), "get_race_leaderboard");
 }
 
-/** Signed-in: records one race under the patron's proven npub. */
-export async function submitRaceResults(results: RaceResult[]): Promise<SubmitAnswer> {
-  return refuse(await callTool<SubmitAnswer>("submit_race_results", { results }), "submit_race_results");
+/** One ping of a race, as the MCP measured it. */
+export interface RacePing {
+  n: number;
+  write_ms: number | null;
+  deliver_ms: number | null;
+  ok: boolean;
+  message: string;
+}
+
+/** One relay's lane of a race. */
+export interface RaceLane {
+  url: string;
+  not_started: boolean;
+  error: string | null;
+  connect_ms: number | null;
+  read_ms: number | null;
+  warmup: RacePing | null;
+  pings: RacePing[];
+}
+
+/** A race: run by the MCP from its own host, the same for every observer, and always recorded. */
+export interface RaceResult {
+  success: boolean;
+  race_id: string;
+  /** ISO 8601, UTC. */
+  started_at: string;
+  pings: number;
+  leader: string | null;
+  relays: RaceLane[];
+  leaderboard: {
+    size: number;
+    window_days: number;
+    recorded: boolean;
+    reason: string | null;
+    /** Each recorded relay's rank on the board now, or null when it did not make the top 5. */
+    ranked: Record<string, number | null>;
+    board: BoardEntry[] | null;
+  };
+  error?: string;
+}
+
+/** A race never runs longer than about 40 s on the MCP; this leaves room for the round trip. */
+export const RACE_TIMEOUT_MS = 90_000;
+
+/** Signed-in: the MCP races PerformantRelay against the chosen relays and records it under the patron's npub. */
+export async function runRace(relays: readonly string[], pings: number): Promise<RaceResult> {
+  return refuse(
+    await callTool<RaceResult>("run_race", { relays: [...relays], pings }, { timeoutMs: RACE_TIMEOUT_MS }),
+    "run_race",
+  );
 }
 
 /** Whole purchase amounts the tool accepts. */

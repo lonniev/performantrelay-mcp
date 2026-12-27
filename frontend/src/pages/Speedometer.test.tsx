@@ -258,7 +258,7 @@ describe("speedometer live race", () => {
 
     release();
     const finish = await screen.findByTestId("finish");
-    expect(finish).toHaveTextContent("PerformantRelay won Write p50 by 27 ms over");
+    expect(finish).toHaveTextContent("PerformantRelay won round-trip p50 by 40 ms over");
     expect(finish).toHaveTextContent("every relay delivered 100%");
     expect(screen.getByTestId("live-race")).toHaveAttribute("data-phase", "done");
     expect(within(dial).getByTestId("status")).toHaveTextContent("Finished");
@@ -341,5 +341,147 @@ describe("speedometer single-pane cockpit", () => {
     expect(container.querySelector(".page-cockpit")).not.toBeNull();
     expect(screen.getByTestId("cockpit-bar")).toContainElement(runButton());
     expect(screen.getByTestId("cockpit-bar")).toContainElement(screen.getByTestId("race-plan"));
+  });
+});
+
+/** Per-relay timings for one mocked race: [connect, read, write, deliver | null]. */
+type Timing = { connect: number; read: number; write: number; deliver: number | null };
+
+function mockTimings(byHost: Record<string, Timing>) {
+  vi.mocked(raceRelay).mockImplementation(async (url, events, _deps, onProgress) => {
+    const host = url.replace(/^wss?:\/\//, "");
+    const tm = byHost[host];
+    const run: RelayRun = { url, connectMs: tm.connect, readMs: tm.read, error: null, pings: [] };
+    const report = (stage: RaceProgress["stage"]) =>
+      onProgress?.({ url, stage, total: events.length, run: { ...run, pings: [...run.pings] } });
+    report("connecting");
+    report("connected");
+    report("subscribed");
+    for (const [i] of events.entries()) {
+      run.pings.push({ n: i + 1, writeMs: tm.write, deliverMs: tm.deliver, ok: tm.deliver !== null, message: "" });
+      report("ping");
+    }
+    report("done");
+    return run;
+  });
+}
+
+// PerformantRelay writes fastest (94 ms) but relay.primal.net has the fastest round trip... 
+// here the opposite of the screenshot: damus writes slower than PerformantRelay yet delivers sooner.
+const ROUND_TRIP_CASE: Record<string, Timing> = {
+  "performant.tollbooth-dpyc.org": { connect: 358, read: 106, write: 94, deliver: 140 },
+  "relay.damus.io": { connect: 977, read: 158, write: 157, deliver: 120 },
+  "nos.lol": { connect: 700, read: 90, write: 80, deliver: null },
+  "relay.primal.net": { connect: 822, read: 115, write: 115, deliver: 200 },
+};
+
+const stages = () => {
+  const d = screen.getByTestId("network-stages");
+  return {
+    relay: within(d).getByTestId("node-relay").textContent,
+    note: within(d).getByTestId("stages-note").textContent,
+    connect: within(d).getByTestId("stage-connect-ms").textContent,
+    write: within(d).getByTestId("stage-write-ms").textContent,
+    delivery: within(d).getByTestId("stage-delivery-ms").textContent,
+    read: within(d).getByTestId("stage-read-ms").textContent,
+  };
+};
+
+async function runRoundTripRace() {
+  mockTimings(ROUND_TRIP_CASE);
+  show();
+  await waitFor(() => expect(runButton()).toBeEnabled());
+  fireEvent.click(runButton());
+  await screen.findByTestId("finish");
+}
+
+describe("speedometer round-trip scoring and relay selection", () => {
+  it("scores the lanes, the Fastest badge and the winner by full round-trip delivery, not by write", async () => {
+    await runRoundTripRace();
+    // nos.lol writes fastest (80 ms) but delivered nothing: its lane shows an em dash and it cannot win.
+    expect(screen.getByTestId("lane-nos.lol")).toHaveTextContent("5/5 · —");
+    // Lanes show the round trip (delivery p50), not the write.
+    expect(screen.getByTestId("lane-relay.damus.io")).toHaveTextContent("5/5 · 120 ms");
+    expect(screen.getByTestId("lane-performant.tollbooth-dpyc.org")).toHaveTextContent("5/5 · 140 ms");
+    expect(screen.getByTestId("lane-relay.primal.net")).toHaveTextContent("5/5 · 200 ms");
+
+    const finish = screen.getByTestId("finish");
+    expect(finish).toHaveTextContent("relay.damus.io won round-trip p50 by 20 ms over PerformantRelay");
+    expect(finish).not.toHaveTextContent("Write p50");
+
+    const damus = screen.getByTestId("gauge-relay.damus.io");
+    expect(within(damus).getByText("Fastest")).toBeInTheDocument();
+    expect(within(screen.getByTestId("gauge-performant.tollbooth-dpyc.org")).queryByText("Fastest")).toBeNull();
+    expect(within(screen.getByTestId("gauge-nos.lol")).queryByText("Fastest")).toBeNull();
+    // A finished dial with no deliveries reads an em dash rather than falling back to its write.
+    expect(within(screen.getByTestId("gauge-nos.lol")).getByTestId("readout")).toHaveTextContent("—");
+  });
+
+  it("defaults the Network Stages diagram to the round-trip winner after the race", async () => {
+    await runRoundTripRace();
+    expect(stages()).toEqual({
+      relay: "Relayrelay.damus.io",
+      note: "Showing timings for relay.damus.io · click any relay to compare",
+      connect: "977 ms",
+      write: "157 ms",
+      delivery: "120 ms",
+      read: "158 ms",
+    });
+    expect(screen.getByTestId("gauge-relay.damus.io")).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByTestId("lane-relay.damus.io")).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("shows PerformantRelay on the diagram before a race", () => {
+    show();
+    expect(screen.getByTestId("network-stages")).toHaveAttribute("data-relay", "PerformantRelay");
+    expect(within(screen.getByTestId("node-relay")).getByText("PerformantRelay")).toBeInTheDocument();
+  });
+
+  it("switches the diagram and highlights the metrics row when another relay's dial is clicked", async () => {
+    await runRoundTripRace();
+    fireEvent.click(screen.getByTestId("gauge-relay.primal.net"));
+    expect(stages()).toEqual({
+      relay: "Relayrelay.primal.net",
+      note: "Showing timings for relay.primal.net · click any relay to compare",
+      connect: "822 ms",
+      write: "115 ms",
+      delivery: "200 ms",
+      read: "115 ms",
+    });
+    expect(screen.getByTestId("gauge-relay.primal.net")).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByTestId("lane-relay.primal.net")).toHaveAttribute("data-selected", "true");
+    expect(screen.getByTestId("gauge-relay.damus.io")).toHaveAttribute("aria-pressed", "false");
+
+    const metrics = screen.getByTestId("metrics");
+    const highlighted = [...metrics.querySelectorAll('[data-selected="true"]')];
+    expect(highlighted).toHaveLength(4);
+    for (const row of highlighted) expect(row).toHaveTextContent("relay.primal.net");
+  });
+
+  it("switches the diagram when a Race Track lane is clicked, including PerformantRelay's", async () => {
+    await runRoundTripRace();
+    fireEvent.click(screen.getByTestId("lane-performant.tollbooth-dpyc.org"));
+    expect(stages()).toMatchObject({
+      relay: "RelayPerformantRelay",
+      connect: "358 ms",
+      write: "94 ms",
+      delivery: "140 ms",
+      read: "106 ms",
+    });
+    expect(screen.getByTestId("gauge-performant.tollbooth-dpyc.org")).toHaveAttribute("aria-pressed", "true");
+
+    // A relay that delivered nothing still shows its own connect, write and read, with delivery as an em dash.
+    fireEvent.click(screen.getByTestId("lane-nos.lol"));
+    expect(stages()).toMatchObject({ relay: "Relaynos.lol", connect: "700 ms", write: "80 ms", delivery: "—", read: "90 ms" });
+  });
+
+  it("forgets a manual pick when a new race starts, so the next finish shows the new winner", async () => {
+    await runRoundTripRace();
+    fireEvent.click(screen.getByTestId("gauge-relay.primal.net"));
+    expect(screen.getByTestId("network-stages")).toHaveAttribute("data-relay", "relay.primal.net");
+    fireEvent.click(runButton());
+    await waitFor(() => expect(raceRelay).toHaveBeenCalledTimes(8));
+    await waitFor(() => expect(screen.getByTestId("live-race")).toHaveAttribute("data-phase", "done"));
+    await waitFor(() => expect(screen.getByTestId("network-stages")).toHaveAttribute("data-relay", "relay.damus.io"));
   });
 });

@@ -973,3 +973,76 @@ body {
   font-size: 0.7rem;
   font-weight: 600;
 }
+
+/* QoS speedometer: round-trip scoring and relay selection. */
+.gauge-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.2rem 0.4rem;
+  min-width: 0;
+}
+.gauge-name {
+  white-space: nowrap;
+}
+.gauge-badges {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem;
+  margin-left: auto;
+}
+button.gauge-pick,
+button.race-lane-pick {
+  appearance: none;
+  -webkit-appearance: none;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+button.race-lane-pick {
+  width: 100%;
+  padding: 0.15rem 0.35rem;
+  border: 1px solid transparent;
+  border-radius: 0.5rem;
+  background: transparent;
+}
+button.gauge-pick:hover,
+button.race-lane-pick:hover {
+  border-color: color-mix(in srgb, var(--tb-accent) 55%, var(--tb-line));
+}
+button.gauge-pick:focus-visible,
+button.race-lane-pick:focus-visible {
+  outline: 2px solid var(--tb-accent);
+  outline-offset: 2px;
+}
+.gauge.gauge-selected,
+button.race-lane-pick.race-lane-selected {
+  border-color: var(--tb-accent);
+  box-shadow: 0 0 0 1.5px var(--tb-accent);
+}
+.metrics-matrix .bar-row-selected {
+  margin-inline: -0.3rem;
+  padding: 0.05rem 0.3rem;
+  border-radius: 0.4rem;
+  background: color-mix(in srgb, var(--tb-accent) 14%, transparent);
+  box-shadow: inset 2px 0 0 var(--tb-accent);
+}
+.metrics-matrix .bar-row-selected > span:first-child {
+  color: var(--tb-accent);
+  font-weight: 600;
+}
+/* Run the race: explicit accent fill and on-accent text, so the label stays crisp when enabled. */
+button.race-run {
+  appearance: none;
+  -webkit-appearance: none;
+  border-color: var(--tb-accent);
+  background: var(--tb-accent);
+  color: var(--tb-on-accent);
+  font-weight: 650;
+  -webkit-text-fill-color: var(--tb-on-accent);
+}
+button.race-run:disabled {
+  opacity: 0.55;
+}

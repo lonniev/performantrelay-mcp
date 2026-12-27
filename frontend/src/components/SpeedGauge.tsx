@@ -40,11 +40,27 @@ export interface GaugeProps {
   deliveredPct: number | null;
   error: string | null;
   leader: boolean;
+  /** This relay's timings are the ones shown in the Network Stages diagram. */
+  selected?: boolean;
+  /** Makes the dial a button that selects this relay for the diagram and metrics. */
+  onSelect?: () => void;
 }
 
 const host = (url: string) => url.replace(/^wss?:\/\//, "");
 
-export default function SpeedGauge({ url, subject, stage, pings, total, valueMs, deliveredPct, error, leader }: GaugeProps) {
+export default function SpeedGauge({
+  url,
+  subject,
+  stage,
+  pings,
+  total,
+  valueMs,
+  deliveredPct,
+  error,
+  leader,
+  selected = false,
+  onSelect,
+}: GaugeProps) {
   const t = useT();
   const done = stage === "done";
   const status = error
@@ -62,23 +78,22 @@ export default function SpeedGauge({ url, subject, stage, pings, total, valueMs,
   const deliveredTone =
     deliveredPct === null ? "var(--tb-muted)" : deliveredPct === 100 ? "var(--tb-ok)" : deliveredPct >= 60 ? "#e0a526" : "var(--tb-danger)";
 
-  return (
-    <div
-      className="gauge"
-      data-testid={`gauge-${host(url)}`}
-      data-stage={stage}
-      style={
-        subject
-          ? { borderColor: "var(--tb-accent)", background: "color-mix(in srgb, var(--tb-accent) 7%, var(--tb-surface))" }
-          : undefined
-      }
-    >
-      <div className="flex min-w-0 items-center gap-2">
-        <span className="truncate font-mono text-xs" title={url}>
+  const className = ["gauge", onSelect ? "gauge-pick" : "", selected ? "gauge-selected" : ""].filter(Boolean).join(" ");
+  const style = subject
+    ? { borderColor: "var(--tb-accent)", background: "color-mix(in srgb, var(--tb-accent) 7%, var(--tb-surface))" }
+    : undefined;
+  const body = (
+    <>
+      <div className="gauge-head">
+        <span className="gauge-name font-mono text-xs" title={url}>
           {subject ? "PerformantRelay" : host(url)}
         </span>
-        {subject && <span className="status-badge badge-active">{t("speed.subject")}</span>}
-        {leader && done && <span className="status-badge badge-active ml-auto">{t("speed.fastest")}</span>}
+        {(subject || (leader && done)) && (
+          <span className="gauge-badges">
+            {subject && <span className="status-badge badge-active">{t("speed.subject")}</span>}
+            {leader && done && <span className="status-badge badge-active">{t("speed.fastest")}</span>}
+          </span>
+        )}
       </div>
       {subject && <span className="-mt-1 truncate font-mono text-[0.7rem] text-[var(--tb-muted)]">{host(url)}</span>}
 
@@ -131,6 +146,28 @@ export default function SpeedGauge({ url, subject, stage, pings, total, valueMs,
           );
         })}
       </div>
+    </>
+  );
+  if (onSelect) {
+    return (
+      <button
+        type="button"
+        className={className}
+        data-testid={`gauge-${host(url)}`}
+        data-stage={stage}
+        data-selected={selected}
+        aria-pressed={selected}
+        aria-label={t("speed.selectRelay", { relay: subject ? "PerformantRelay" : host(url) })}
+        onClick={onSelect}
+        style={style}
+      >
+        {body}
+      </button>
+    );
+  }
+  return (
+    <div className={className} data-testid={`gauge-${host(url)}`} data-stage={stage} style={style}>
+      {body}
     </div>
   );
 }

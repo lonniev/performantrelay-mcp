@@ -1,4 +1,4 @@
-/** The race track as a picture: where each ping goes, and PerformantRelay's live stage timings. */
+/** The race track as a picture: where each ping goes, and the selected relay's live stage timings. */
 
 import { formatMs } from "../lib/stats.ts";
 import type { RaceStage, RelayRun, RelaySummary } from "../lib/speedometer.ts";
@@ -108,10 +108,16 @@ export default function NetworkStages({
   stage,
   run,
   summary,
+  relay = "PerformantRelay",
+  selectable = false,
 }: {
   stage: RaceStage | "waiting" | "idle";
   run: RelayRun | null;
   summary: RelaySummary | null;
+  /** Name of the relay whose timings the diagram shows. */
+  relay?: string;
+  /** True once a race has relays to click, so the subtitle can invite a comparison. */
+  selectable?: boolean;
 }) {
   const t = useT();
   const states = stageStates(stage);
@@ -125,10 +131,12 @@ export default function NetworkStages({
   const turn = xs[3] + W + 14;
   const stroke = (s: StageState) => (s === "active" ? "var(--tb-accent)" : "var(--tb-muted)");
   return (
-    <figure className="stages" data-testid="network-stages" data-race-stage={stage}>
+    <figure className="stages" data-testid="network-stages" data-race-stage={stage} data-relay={relay}>
       <figcaption className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
         <span className="text-sm font-medium text-[var(--tb-accent)]">{label}</span>
-        <span className="text-xs text-[var(--tb-muted)]">{t("speed.stagesNote")}</span>
+        <span className="text-xs text-[var(--tb-muted)]" data-testid="stages-note">
+          {selectable ? t("speed.stagesShowing", { relay }) : t("speed.stagesNote", { relay })}
+        </span>
       </figcaption>
       <svg viewBox="0 0 824 214" className="stages-svg" role="img" aria-label={label}>
         <text x={xs[0]} y={15} className="stages-lane" fill="var(--tb-muted)">
@@ -164,7 +172,7 @@ export default function NetworkStages({
           state={states.write}
         />
         <Arrow x1={xs[2] + W} x2={xs[3]} y={midTop} active={states.write === "active"} />
-        <Node x={xs[3]} y={top} kind="relay" testId="node-relay" title={t("speed.relayNode")} detail={t("speed.relayDetail")} />
+        <Node x={xs[3]} y={top} kind="relay" testId="node-relay" title={t("speed.relayNode")} detail={relay} />
 
         <path
           d={"M " + (xs[3] + W) + " " + midTop + " L " + turn + " " + midTop + " L " + turn + " " + midBottom + " L " + (xs[3] + W + 8) + " " + midBottom}

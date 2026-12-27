@@ -76,6 +76,8 @@ export default function Speedometer() {
   const [live, setLive] = useState<Record<string, LiveRelay>>({});
   const [total, setTotal] = useState<number>(DEFAULT_PINGS);
   const [error, setError] = useState<string | null>(null);
+  /** A relay the visitor clicked to inspect; null means follow the default (PerformantRelay, or the winner once finished). */
+  const [selectedRelayUrl, setSelectedRelayUrl] = useState<string | null>(null);
 
   const funded = account.data ? account.data.funded && account.data.status === "active" : true;
   const busy = phase === "signing" || phase === "racing";
@@ -91,6 +93,8 @@ export default function Speedometer() {
   const race = async () => {
     if (!patronHex) return;
     setError(null);
+    // A new race clears any manual pick, so the next finish shows the new winner again.
+    setSelectedRelayUrl(null);
     const urls = [RELAY_URL, ...rivals];
     setOrder(urls);
     setTotal(pings);
@@ -120,14 +124,19 @@ export default function Speedometer() {
   };
 
   const racing = phase === "racing" || phase === "signing";
-  const finished = phase === "done";
   const shown = order.length > 0 && phase !== "idle";
   const runs = order.map((u) => live[u]?.run ?? emptyRun(u));
   const summaries = runs.map(summarize);
-  // While racing, the leader is whoever leads on write p50 so far among relays that have delivered everything so far.
+  // The leader is whoever leads on full round-trip p50 (publish -> subscriber) among relays that delivered everything so far.
   const lead = leader(summaries);
+  const finished = phase === "done";
+  // Default: PerformantRelay before and during a race; the round-trip winner once finished (PerformantRelay if none delivered).
+  const defaultSelection = finished ? (lead ?? RELAY_URL) : RELAY_URL;
+  const selected =
+    selectedRelayUrl !== null && shown && order.includes(selectedRelayUrl) ? selectedRelayUrl : defaultSelection;
+  const selectRelay = (url: string) => setSelectedRelayUrl(url);
   const bars = (p50: (s: RelaySummary) => number | null, p95?: (s: RelaySummary) => number | null): BarRow[] =>
-    summaries.map((s) => ({ url: s.url, p50: p50(s), p95: p95?.(s), lead: s.url === lead }));
+    summaries.map((s) => ({ url: s.url, p50: p50(s), p95: p95?.(s), lead: s.url === lead, selected: s.url === selected }));
   const competition = [...new Set([...PUBLIC_RELAYS, ...rivals])].filter((url) => url !== RELAY_URL);
   const subjectUrls = order.filter((u) => u === RELAY_URL);
   const rivalUrls = order.filter((u) => u !== RELAY_URL);
@@ -139,7 +148,7 @@ export default function Speedometer() {
     const last = run.pings.at(-1);
     const valueMs =
       stage === "done"
-        ? (s.deliverP50 ?? s.writeP50)
+        ? s.deliverP50
         : last
           ? pingMs(last)
           : null;
@@ -155,14 +164,16 @@ export default function Speedometer() {
         deliveredPct={run.pings.length ? s.successPct : null}
         error={stage === "done" ? run.error : null}
         leader={url === lead}
+        selected={url === selected}
+        onSelect={() => selectRelay(url)}
       />
     );
   };
 
-  const subjectEntry = live[RELAY_URL];
-  const subjectRun = shown && subjectEntry ? subjectEntry.run : null;
-  const subjectSummary = subjectRun ? summarize(subjectRun) : null;
-  const subjectStage: RaceStage | "waiting" | "idle" = shown ? (subjectEntry?.stage ?? "waiting") : "idle";
+  const selectedEntry = shown ? live[selected] : undefined;
+  const selectedRun = selectedEntry ? selectedEntry.run : null;
+  const selectedSummary = selectedRun ? summarize(selectedRun) : null;
+  const selectedStage: RaceStage | "waiting" | "idle" = shown ? (selectedEntry?.stage ?? "waiting") : "idle";
 
   return (
     <div className="page page-cockpit grid gap-3">
@@ -244,7 +255,7 @@ export default function Speedometer() {
         </div>
 
         <div className="cockpit-run">
-          <button type="button" className="chip chip-sm chip-accent" disabled={!ready} onClick={() => void race()}>
+          <button type="button" className="chip chip-sm chip-accent race-run" disabled={!ready} onClick={() => void race()}>
             {phase === "signing" ? t("speed.signing", { count: pings }) : phase === "racing" ? t("speed.running") : t("speed.run")}
           </button>
           <span className="text-xs text-[var(--tb-muted)]" data-testid="race-plan">
@@ -281,7 +292,15 @@ export default function Speedometer() {
           {shown && (
             <div className="cockpit-right grid content-start gap-3">
             <div className="cockpit-track grid content-start gap-3">
-              <RaceTrack order={order} live={live} total={total} lead={lead} racing={racing} />
+              <RaceTrack
+                order={order}
+                live={live}
+                total={total}
+                lead={lead}
+                racing={racing}
+                selected={selected}
+                onSelect={selectRelay}
+              />
               {finished && <Finish summaries={summaries} lead={lead} />}
             </div>
         {shown && rivalUrls.length > 0 && (
@@ -295,7 +314,13 @@ export default function Speedometer() {
         </div>
         )}
         <div className={shown ? "cockpit-mid" : "cockpit-mid cockpit-mid-idle"}>
-        <NetworkStages stage={subjectStage} run={subjectRun} summary={subjectSummary} />
+        <NetworkStages
+          stage={selectedStage}
+          run={selectedRun}
+          summary={selectedSummary}
+          relay={selected === RELAY_URL ? "PerformantRelay" : host(selected)}
+          selectable={shown}
+        />
         {shown && (
           <div className="cockpit-lower">
             <div className="metrics-matrix" data-testid={finished ? "metrics" : "metrics-live"}>
@@ -331,12 +356,16 @@ function RaceTrack({
   total,
   lead,
   racing,
+  selected,
+  onSelect,
 }: {
   order: readonly string[];
   live: Record<string, LiveRelay>;
   total: number;
   lead: string | null;
   racing: boolean;
+  selected: string;
+  onSelect: (url: string) => void;
 }) {
   const t = useT();
   return (
@@ -350,8 +379,18 @@ function RaceTrack({
         const s = summarize(run);
         const share = total ? run.pings.length / total : 0;
         const subject = url === RELAY_URL;
+        const isSelected = url === selected;
         return (
-          <div key={url} className="race-lane" data-testid={`lane-${host(url)}`}>
+          <button
+            key={url}
+            type="button"
+            className={isSelected ? "race-lane race-lane-pick race-lane-selected" : "race-lane race-lane-pick"}
+            data-testid={`lane-${host(url)}`}
+            data-selected={isSelected}
+            aria-pressed={isSelected}
+            aria-label={t("speed.selectRelay", { relay: subject ? "PerformantRelay" : host(url) })}
+            onClick={() => onSelect(url)}
+          >
             <span className="flex min-w-0 items-center gap-1 truncate font-mono text-xs" title={url}>
               {url === lead && <Trophy size={12} aria-label={t("speed.leader")} className="shrink-0 text-[var(--tb-accent)]" />}
               {subject ? "PerformantRelay" : host(url)}
@@ -364,16 +403,16 @@ function RaceTrack({
               <span className="race-finish" />
             </span>
             <span className="text-right text-xs tabular-nums">
-              {run.pings.length}/{total} · {formatMs(s.writeP50)}
+              {run.pings.length}/{total} · {formatMs(s.deliverP50)}
             </span>
-          </div>
+          </button>
         );
       })}
     </div>
   );
 }
 
-/** A factual finish line: who led on write p50, and by how much over the next relay. */
+/** A factual finish line: who led on full round-trip p50 (publish -> subscriber), and by how much over the next relay. */
 function Finish({ summaries, lead }: { summaries: readonly RelaySummary[]; lead: string | null }) {
   const t = useT();
   if (!lead) {
@@ -385,17 +424,17 @@ function Finish({ summaries, lead }: { summaries: readonly RelaySummary[]; lead:
   }
   const winner = summaries.find((s) => s.url === lead)!;
   const others = summaries
-    .filter((s) => s.url !== lead && s.writeP50 !== null && s.successPct === 100)
-    .sort((a, b) => (a.writeP50 as number) - (b.writeP50 as number));
+    .filter((s) => s.url !== lead && s.deliverP50 !== null && s.successPct === 100)
+    .sort((a, b) => (a.deliverP50 as number) - (b.deliverP50 as number));
   const next = others[0];
   const name = (url: string) => (url === RELAY_URL ? "PerformantRelay" : host(url));
   const text = next
     ? t("speed.wonBy", {
         winner: name(lead),
-        ms: formatMs((next.writeP50 as number) - (winner.writeP50 as number)),
+        ms: formatMs((next.deliverP50 as number) - (winner.deliverP50 as number)),
         runner: name(next.url),
       })
-    : t("speed.wonAlone", { winner: name(lead), ms: formatMs(winner.writeP50) });
+    : t("speed.wonAlone", { winner: name(lead), ms: formatMs(winner.deliverP50) });
   const delivered = summaries.every((s) => s.successPct === 100);
   return (
     <p className="finish-callout" data-testid="finish">

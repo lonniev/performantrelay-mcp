@@ -24,7 +24,7 @@ import {
   raceTrack,
   probeTemplate,
   PUBLIC_RELAYS,
-  raceRelay,
+  raceAll,
   summarize,
   type RaceStage,
   type RelayRun,
@@ -116,7 +116,7 @@ export default function Speedometer() {
   /** One line about the last leaderboard submission. */
   const [boardStatus, setBoardStatus] = useState<string | null>(null);
   const [pings, setPings] = useState<number>(DEFAULT_PINGS);
-  const [phase, setPhase] = useState<"idle" | "signing" | "racing" | "done">("idle");
+  const [phase, setPhase] = useState<"idle" | "signing" | "preparing" | "racing" | "done">("idle");
   const [order, setOrder] = useState<string[]>([]);
   const [live, setLive] = useState<Record<string, LiveRelay>>({});
   const [total, setTotal] = useState<number>(DEFAULT_PINGS);
@@ -125,7 +125,7 @@ export default function Speedometer() {
   const [selectedRelayUrl, setSelectedRelayUrl] = useState<string | null>(null);
 
   const funded = account.data ? account.data.funded && account.data.status === "active" : true;
-  const busy = phase === "signing" || phase === "racing";
+  const busy = phase === "signing" || phase === "preparing" || phase === "racing";
   const picked = rivals.length === PICK_COUNT;
   const ready = patronHex !== null && funded && !busy && picked;
   const relayCount = 1 + rivals.length;
@@ -172,14 +172,15 @@ export default function Speedometer() {
       for (let n = 1; n <= pings; n++) {
         events.push(await signer.signEvent(probeTemplate(author, n, undefined, patronHex)));
       }
-      setPhase("racing");
-      const runs = await Promise.all(
-        urls.map((url) =>
-          raceRelay(url, events, undefined, (p) =>
-            setLive((prev) => ({ ...prev, [p.url]: { run: p.run, stage: p.stage } })),
-          ),
-        ),
-      );
+      // Ping 0 is the warm-up: same kind, author and recipient, so the same subscription hears it.
+      const warmup = await signer.signEvent(probeTemplate(author, 0, undefined, patronHex));
+      // Warm race: every lane connects and subscribes first; the scored pings start together
+      // only once every lane is ready or could not get ready.
+      setPhase("preparing");
+      const runs = await raceAll(urls, events, warmup, undefined, (p) => {
+        if (p.stage === "warmup" || p.stage === "ping") setPhase("racing");
+        setLive((prev) => ({ ...prev, [p.url]: { run: p.run, stage: p.stage } }));
+      });
       setPhase("done");
       void account.refresh();
       void record(runs, pings);
@@ -189,7 +190,7 @@ export default function Speedometer() {
     }
   };
 
-  const racing = phase === "racing" || phase === "signing";
+  const racing = phase === "racing" || phase === "signing" || phase === "preparing";
   const finished = phase === "done";
   /** Before any live race (and again only if a race fails to start), show a ghosted sample of the finished cockpit. */
   const preview = phase === "idle";
@@ -316,7 +317,7 @@ export default function Speedometer() {
 
         <div className="cockpit-run">
           <button type="button" {...tourTarget("speedometer.run")} className="chip chip-sm chip-accent race-run" disabled={!ready} onClick={() => void race()}>
-            {phase === "signing" ? t("speed.signing", { count: pings }) : phase === "racing" ? t("speed.running") : t("speed.run")}
+            {phase === "signing" ? t("speed.signing", { count: pings }) : phase === "preparing" ? t("speed.preparing") : phase === "racing" ? t("speed.running") : t("speed.run")}
           </button>
           <span className="text-xs text-[var(--tb-muted)]" data-testid="race-plan">
             {picked ? t("speed.plan", { relays: relayCount, pings }) : t("speed.needThree", { count: PICK_COUNT })}
@@ -441,8 +442,10 @@ export default function Speedometer() {
         {finished && (
           <div className="grid gap-2" data-testid="results">
             {runs.filter((r) => r.error).map((r) => (
-              <p key={r.url} className="text-sm text-[var(--tb-danger)]">
-                {t("speed.failed", { relay: r.url, error: r.error ?? "" })}
+              <p key={r.url} className={r.notStarted ? "text-sm text-[var(--tb-muted)]" : "text-sm text-[var(--tb-danger)]"}>
+                {r.notStarted
+                  ? t("speed.notStartedWhy", { relay: r.url, error: r.error ?? "" })
+                  : t("speed.failed", { relay: r.url, error: r.error ?? "" })}
               </p>
             ))}
             <RawPings runs={runs} />
@@ -491,6 +494,10 @@ function RaceTrack({
         </h2>
         <p className="race-legend" data-testid="race-legend">
           <span>{t("speed.trackLegend")}</span>
+          <span className="race-legend-warmup" data-visible={track.lanes.some((l) => l.warmup !== "none")} data-testid="legend-warmup">
+            <span className="race-seg race-seg-warmup race-legend-swatch" aria-hidden />
+            {t("speed.warmup")}
+          </span>
           <span className="race-legend-missed" data-visible={track.anyMissed}>
             <span className="race-seg race-seg-missed race-legend-swatch" aria-hidden />
             {t("speed.missed")}
@@ -503,8 +510,10 @@ function RaceTrack({
         const subject = url === RELAY_URL;
         const isSelected = url === selected;
         const laneClass = isSelected ? "race-lane race-lane-pick race-lane-selected" : "race-lane race-lane-pick";
-        const incomplete = lane.missed > 0 || (lane.done && lane.delivered < lane.attempted);
-        const readout = incomplete
+        const incomplete = !lane.notStarted && (lane.missed > 0 || (lane.done && lane.delivered < lane.attempted));
+        const readout = lane.notStarted
+          ? t("speed.notStarted")
+          : incomplete
           ? lane.delivered === 0
             ? `${lane.delivered}/${lane.attempted} · —`
             : `${lane.delivered}/${lane.attempted} · ${t("speed.missed")}`
@@ -529,6 +538,19 @@ function RaceTrack({
               data-width={lane.widthPct.toFixed(2)}
               data-total-ms={lane.totalMs.toFixed(1)}
             >
+              {lane.warmup !== "none" && (
+                <span
+                  className={lane.warmup === "missed" ? "race-seg race-seg-warmup race-seg-warmup-missed" : "race-seg race-seg-warmup"}
+                  data-state="warmup"
+                  data-warmup={lane.warmup}
+                  data-ping="0"
+                  title={
+                    lane.warmupMs === null
+                      ? t("speed.segWarmupMissed")
+                      : t("speed.segWarmup", { ms: formatMs(lane.warmupMs) })
+                  }
+                />
+              )}
               {lane.segments
                 .filter((seg) => seg.state !== "pending")
                 .map((seg) => (
@@ -640,6 +662,14 @@ function RawPings({ runs }: { runs: readonly RelayRun[] }) {
                 </tr>
               </thead>
               <tbody>
+                {run.warmup && (
+                  <tr data-testid="raw-warmup" className="text-[var(--tb-muted)]">
+                    <td>{t("speed.warmup")}</td>
+                    <td className="tabular-nums">{exact(run.warmup.writeMs)}</td>
+                    <td className="tabular-nums">{exact(run.warmup.deliverMs)}</td>
+                    <td className="font-mono text-xs">{run.warmup.message || (run.warmup.ok ? "OK" : "—")}</td>
+                  </tr>
+                )}
                 {run.pings.map((p) => (
                   <tr key={p.n}>
                     <td>{p.n}</td>

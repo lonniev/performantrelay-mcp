@@ -8,6 +8,10 @@
  *   deliver   EVENT sent → the same event arriving on a second, subscriber
  *             socket that is listening for it
  *
+ * A race is warm: every relay is connected and subscribed before the race
+ * starts, all ready lanes start together, and each sends one visible warm-up
+ * ping that is not scored. A relay that cannot get ready is marked not started.
+ *
  * The subscriber is its own connection, as a real recipient's would be, and
  * its filter is built from the pings themselves: kind 24133, their author,
  * and the npub named in their p tag.
@@ -46,8 +50,16 @@ export interface RelayRun {
   url: string;
   connectMs: number | null;
   readMs: number | null;
+  /** The scored pings only: steady-state round trips on the warm connection. */
   pings: Ping[];
   error: string | null;
+  /**
+   * The one warm-up ping sent on the warm connection before the scored pings.
+   * Shown, never scored: it is not in `pings`.
+   */
+  warmup?: Ping | null;
+  /** True when the relay could not connect and subscribe before the race, so it never started. */
+  notStarted?: boolean;
 }
 
 export interface RelaySummary {
@@ -63,7 +75,17 @@ export interface RelaySummary {
 }
 
 /** Where one relay is in its race, reported as it happens. */
-export type RaceStage = "connecting" | "connected" | "subscribed" | "ping" | "done";
+export type RaceStage =
+  | "connecting"
+  | "connected"
+  | "subscribed"
+  /** Connected and subscribed, waiting at the line for every other lane to be ready. */
+  | "ready"
+  | "warmup"
+  | "ping"
+  | "done"
+  /** Could not connect or subscribe before the race started. */
+  | "not-started";
 
 export interface RaceProgress {
   url: string;
@@ -224,20 +246,31 @@ async function openLink(url: string, deps: RaceDeps): Promise<Link | null> {
   return { ws, inbox };
 }
 
+interface PreparedRelay {
+  url: string;
+  run: RelayRun;
+  subscriber: Link | null;
+  publisher: Link | null;
+  sub: string;
+  ready: boolean;
+  deps: RaceDeps;
+  report: (stage: RaceStage) => void;
+}
+
 const snapshot = (run: RelayRun): RelayRun => ({ ...run, pings: run.pings.map((p) => ({ ...p })) });
 
 /**
- * Races one relay: a subscriber socket listens for the pings, then a publisher
- * socket sends them one at a time. `onProgress` hears every step.
+ * Pre-race stage for one relay: opens its subscriber and publisher sockets and
+ * subscribes (REQ → EOSE), so the race itself only times pings on a connection
+ * that is already open and already listening. Nothing here is scored.
  */
-export async function raceRelay(
+async function prepareRelay(
   url: string,
   events: readonly VerifiedEvent[],
-  deps?: RaceDeps,
+  deps: RaceDeps,
   onProgress?: ProgressListener,
-): Promise<RelayRun> {
-  deps ??= browserDeps();
-  const run: RelayRun = { url, connectMs: null, readMs: null, pings: [], error: null };
+): Promise<PreparedRelay> {
+  const run: RelayRun = { url, connectMs: null, readMs: null, pings: [], error: null, warmup: null, notStarted: false };
   const total = events.length;
   const report = (stage: RaceStage) => {
     try {
@@ -246,52 +279,128 @@ export async function raceRelay(
       /* a listener's error must not stop the race */
     }
   };
-  const finish = (links: (Link | null)[]) => {
-    for (const l of links) l?.ws.close();
-    report("done");
-    return run;
-  };
+  const prepared: PreparedRelay = { url, run, subscriber: null, publisher: null, sub: "", ready: false, deps, report };
 
   report("connecting");
   const t0 = deps.now();
   // Subscriber first, so it is listening before anything is published.
   const [subscriber, publisher] = await Promise.all([openLink(url, deps), openLink(url, deps)]);
-  if (!subscriber || !publisher) return { ...finish([subscriber, publisher]), error: "could not connect" };
+  prepared.subscriber = subscriber;
+  prepared.publisher = publisher;
+  if (!subscriber || !publisher) {
+    run.error = "could not connect";
+    return prepared;
+  }
   run.connectMs = deps.now() - t0;
   report("connected");
 
   const sub = `speed-${Math.random().toString(36).slice(2, 10)}`;
+  prepared.sub = sub;
   const readStart = deps.now();
   const eoseP = subscriber.inbox.next((m) => (m[0] === "EOSE" || m[0] === "CLOSED") && m[1] === sub, deps.timeoutMs);
   subscriber.ws.send(JSON.stringify(["REQ", sub, subscriberFilter(events)]));
   const eose = await eoseP;
-  if (eose.msg?.[0] === "EOSE") run.readMs = eose.at - readStart;
-  else run.error = eose.msg ? `subscription closed: ${String(eose.msg[2] ?? "")}` : "no EOSE";
-  report("subscribed");
-
-  for (const [i, event] of events.entries()) {
-    const sent = deps.now();
-    const okP = publisher.inbox.next((m) => m[0] === "OK" && m[1] === event.id, deps.timeoutMs);
-    const backP = subscriber.inbox.next(
-      (m) => m[0] === "EVENT" && m[1] === sub && (m[2] as { id?: string } | undefined)?.id === event.id,
-      deps.timeoutMs,
-    );
-    publisher.ws.send(JSON.stringify(["EVENT", event]));
-    const ok = await okP;
-    const accepted = ok.msg?.[2] === true;
-    // A refused event is never delivered; don't sit out the timeout for it.
-    const back = accepted ? await backP : { msg: null, at: ok.at };
-    run.pings.push({
-      n: i + 1,
-      writeMs: ok.msg ? ok.at - sent : null,
-      deliverMs: back.msg ? back.at - sent : null,
-      ok: accepted && back.msg !== null,
-      message: ok.msg ? String(ok.msg[3] ?? "") : "no OK",
-    });
-    report("ping");
+  if (eose.msg?.[0] === "EOSE") {
+    run.readMs = eose.at - readStart;
+    prepared.ready = true;
+  } else {
+    run.error = eose.msg ? `subscription closed: ${String(eose.msg[2] ?? "")}` : "no EOSE";
   }
-  subscriber.ws.send(JSON.stringify(["CLOSE", sub]));
-  return finish([subscriber, publisher]);
+  report("subscribed");
+  return prepared;
+}
+
+/** One ping on the prepared sockets: publish, wait for OK, then for the subscriber's copy. */
+async function sendPing(p: PreparedRelay, event: VerifiedEvent, n: number): Promise<Ping> {
+  const { subscriber, publisher, sub, deps } = p;
+  if (!subscriber || !publisher) return { n, writeMs: null, deliverMs: null, ok: false, message: "not connected" };
+  const sent = deps.now();
+  const okP = publisher.inbox.next((m) => m[0] === "OK" && m[1] === event.id, deps.timeoutMs);
+  const backP = subscriber.inbox.next(
+    (m) => m[0] === "EVENT" && m[1] === sub && (m[2] as { id?: string } | undefined)?.id === event.id,
+    deps.timeoutMs,
+  );
+  publisher.ws.send(JSON.stringify(["EVENT", event]));
+  const ok = await okP;
+  const accepted = ok.msg?.[2] === true;
+  // A refused event is never delivered; don't sit out the timeout for it.
+  const back = accepted ? await backP : { msg: null, at: ok.at };
+  return {
+    n,
+    writeMs: ok.msg ? ok.at - sent : null,
+    deliverMs: back.msg ? back.at - sent : null,
+    ok: accepted && back.msg !== null,
+    message: ok.msg ? String(ok.msg[3] ?? "") : "no OK",
+  };
+}
+
+function closePrepared(p: PreparedRelay): void {
+  if (p.ready && p.subscriber) p.subscriber.ws.send(JSON.stringify(["CLOSE", p.sub]));
+  for (const l of [p.subscriber, p.publisher]) l?.ws.close();
+}
+
+/** Marks a relay that never got ready: it did not start, and it is not scored as missed. */
+function notStarted(p: PreparedRelay): RelayRun {
+  closePrepared(p);
+  p.run.notStarted = true;
+  p.report("not-started");
+  return p.run;
+}
+
+/**
+ * The scored part of a race for one ready relay: the warm-up ping (recorded,
+ * not scored), then every scored ping, one at a time, on the same sockets.
+ */
+async function runPrepared(p: PreparedRelay, events: readonly VerifiedEvent[], warmup: VerifiedEvent | null): Promise<RelayRun> {
+  if (warmup) {
+    p.run.warmup = await sendPing(p, warmup, 0);
+    p.report("warmup");
+  }
+  for (const [i, event] of events.entries()) {
+    p.run.pings.push(await sendPing(p, event, i + 1));
+    p.report("ping");
+  }
+  closePrepared(p);
+  p.report("done");
+  return p.run;
+}
+
+/**
+ * Races one relay on its own: prepares it, then runs it. A relay that cannot
+ * connect or subscribe is marked not started.
+ */
+export async function raceRelay(
+  url: string,
+  events: readonly VerifiedEvent[],
+  deps?: RaceDeps,
+  onProgress?: ProgressListener,
+  warmup: VerifiedEvent | null = null,
+): Promise<RelayRun> {
+  const p = await prepareRelay(url, warmup ? [...events, warmup] : events, deps ?? browserDeps(), onProgress);
+  if (!p.ready) return notStarted(p);
+  return runPrepared(p, events, warmup);
+}
+
+/**
+ * A warm race. Every relay is prepared first (connected and subscribed), and
+ * the race starts only once every lane is ready or has failed to get ready, so
+ * no lane's scored pings include connection or subscription setup, and no lane
+ * starts ahead of another. A relay that could not get ready is marked not
+ * started. Each ready lane then sends one visible warm-up ping, which is not
+ * scored, and then its scored pings on the same warm sockets.
+ */
+export async function raceAll(
+  urls: readonly string[],
+  events: readonly VerifiedEvent[],
+  warmup: VerifiedEvent,
+  deps?: RaceDeps,
+  onProgress?: ProgressListener,
+): Promise<RelayRun[]> {
+  deps ??= browserDeps();
+  const filterEvents = [...events, warmup];
+  const prepared = await Promise.all(urls.map((url) => prepareRelay(url, filterEvents, deps, onProgress)));
+  for (const p of prepared) if (p.ready) p.report("ready");
+  return Promise.all(prepared.map((p) => (p.ready ? runPrepared(p, events, warmup) : Promise.resolve(notStarted(p)))));
 }
 
 export function summarize(run: RelayRun): RelaySummary {
@@ -330,13 +439,6 @@ export function leader(summaries: readonly RelaySummary[]): string | null {
  */
 export type SegmentState = "delivered" | "missed" | "pending";
 
-export interface TrackSegment {
-  n: number;
-  state: SegmentState;
-  /** Milliseconds this segment stands for; 0 while pending. */
-  ms: number;
-}
-
 export interface TrackLane {
   url: string;
   segments: TrackSegment[];
@@ -348,6 +450,19 @@ export interface TrackLane {
   missed: number;
   attempted: number;
   done: boolean;
+  /** The relay could not get ready before the race, so it never started and is not penalized. */
+  notStarted: boolean;
+  /** The warm-up ping's round trip, shown beside the lane and never part of its length; null if it missed. */
+  warmupMs: number | null;
+  /** Whether the warm-up ping was sent: shown as its own marker, delivered or missed. */
+  warmup: "none" | "delivered" | "missed";
+}
+
+export interface TrackSegment {
+  n: number;
+  state: SegmentState;
+  /** Milliseconds this segment stands for; 0 while pending. */
+  ms: number;
 }
 
 export interface RaceTrackModel {
@@ -396,7 +511,15 @@ export function raceTrack(
   let anyMissed = false;
   const lanes: TrackLane[] = entries.map(({ run, done }) => {
     const segments: TrackSegment[] = [];
+    const notStarted = run.notStarted === true;
+    const warmupMs = run.warmup ? deliveredMs(run.warmup) : null;
+    const warmup: TrackLane["warmup"] = !run.warmup ? "none" : warmupMs === null ? "missed" : "delivered";
+    // A relay that never started has no pings to score or penalize: its segments stay pending.
     for (let i = 0; i < attempted; i++) {
+      if (notStarted) {
+        segments.push({ n: i + 1, state: "pending", ms: 0 });
+        continue;
+      }
       const p = run.pings[i];
       const ms = p ? deliveredMs(p) : null;
       if (p && ms !== null) segments.push({ n: i + 1, state: "delivered", ms });
@@ -407,7 +530,7 @@ export function raceTrack(
     const missed = segments.filter((s) => s.state === "missed").length;
     if (missed > 0) anyMissed = true;
     const totalMs = segments.reduce((a, s) => a + s.ms, 0);
-    return { url: run.url, segments, totalMs, widthPct: 0, delivered, missed, attempted, done };
+    return { url: run.url, segments, totalMs, widthPct: 0, delivered, missed, attempted, done, notStarted, warmupMs, warmup };
   });
   const longest = Math.max(0, ...lanes.map((l) => l.totalMs));
   for (const l of lanes) l.widthPct = longest > 0 ? (l.totalMs / longest) * 100 : 0;
@@ -426,6 +549,7 @@ export function raceLeader(
   finished: boolean,
 ): string | null {
   const eligible = entries.flatMap(({ run, done }) => {
+    if (run.notStarted) return [];
     if (run.pings.some((p) => deliveredMs(p) === null)) return [];
     if ((finished || done) && run.pings.length < attempted) return [];
     const s = summarize(run);
@@ -445,6 +569,7 @@ export function raceLeader(
  */
 export function eligibleResults(runs: readonly RelayRun[], attempted: number): RaceResult[] {
   return runs.flatMap((run) => {
+    if (run.notStarted) return [];
     const ms = run.pings.map((p) => (typeof p.deliverMs === "number" && Number.isFinite(p.deliverMs) ? p.deliverMs : null));
     if (run.pings.length !== attempted || ms.some((m) => m === null)) return [];
     return [{ relay_url: run.url, attempted, deliver_ms: ms as number[] }];

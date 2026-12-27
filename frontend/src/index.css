@@ -1598,6 +1598,25 @@ button.race-run:disabled {
   background: var(--tb-accent);
   box-shadow: 0 0 8px color-mix(in srgb, var(--tb-accent) 55%, transparent);
 }
+/* The warm-up ping: a narrow marker ahead of the scored segments, never part of the lane's length. */
+.race-seg-warmup {
+  width: 0.45rem;
+  margin-right: 3px;
+  border-radius: 2px;
+  background: transparent;
+  box-shadow: inset 0 0 0 1.5px var(--tb-muted);
+}
+.race-seg-warmup-missed {
+  box-shadow: inset 0 0 0 1.5px #e5484d;
+}
+.race-legend-warmup {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+.race-legend-warmup[data-visible="false"] {
+  display: none;
+}
 .race-seg-missed {
   background: repeating-linear-gradient(
     135deg,

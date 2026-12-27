@@ -1,6 +1,7 @@
 /** Live metrics the relay reports about itself, and what it carries. Public. */
 
-import { RefreshButton, useTimezone } from "@tollbooth-dpyc/web/react";
+import { RefreshButton, tourTarget, useTimezone, useTour } from "@tollbooth-dpyc/web/react";
+import MetricsNotice from "../components/MetricsNotice.tsx";
 import SlaStrip from "../components/SlaStrip.tsx";
 import StatTile from "../components/StatTile.tsx";
 import { formatUnix } from "../lib/dates.ts";
@@ -10,6 +11,7 @@ import { useT } from "../i18n/index.ts";
 export default function Sla() {
   const t = useT();
   const [, zone] = useTimezone();
+  useTour("sla");
   const { data: m, error, loading, refresh } = useRelayMetrics();
   return (
     <div className="page grid gap-4">
@@ -20,16 +22,16 @@ export default function Sla() {
         </div>
         <RefreshButton onRefresh={refresh} busy={loading} label={t("common.refresh")} classNames={{ root: "chip" }} />
       </div>
-      {error && <p className="card p-4 text-sm">{t("sla.unavailable")}</p>}
+      <MetricsNotice metrics={m} error={error} />
       {m && (
         <>
-          <section className="card grid gap-3 p-5">
+          <section className="card grid gap-3 p-5" {...tourTarget("sla.latency")}>
             <SlaStrip metrics={m} />
             <p className="text-xs text-[var(--tb-muted)]">
               {t("sla.samples", { count: m.latency_samples.toLocaleString() })} · {t("sla.since", { when: formatUnix(m.started_at, zone) })}
             </p>
           </section>
-          <section className="card grid gap-3 p-5">
+          <section className="card grid gap-3 p-5" {...tourTarget("sla.counters")}>
             <h2 className="text-lg font-medium">{t("sla.counters")}</h2>
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
               <StatTile label={t("sla.accepted")} value={m.events.accepted.toLocaleString()} />

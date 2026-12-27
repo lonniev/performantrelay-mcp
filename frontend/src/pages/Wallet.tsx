@@ -1,10 +1,11 @@
 /** Tollbooth credits for this operator: what relay usage is bought with. */
 
-import { Wallet } from "@tollbooth-dpyc/web/react";
+import { useTour, Wallet } from "@tollbooth-dpyc/web/react";
 import { useT } from "../i18n/index.ts";
 
 export default function WalletPage() {
   const t = useT();
+  useTour("wallet");
   return (
     <div className="page grid gap-3">
       <section className="card grid gap-2 p-5">

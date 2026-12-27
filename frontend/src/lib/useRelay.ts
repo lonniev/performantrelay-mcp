@@ -10,7 +10,7 @@ export interface Reading<T> {
   refresh: () => Promise<void>;
 }
 
-function useReading<T>(read: () => Promise<T>): Reading<T> {
+function useReading<T>(read: () => Promise<T>, enabled = true): Reading<T> {
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -26,10 +26,11 @@ function useReading<T>(read: () => Promise<T>): Reading<T> {
     }
   }, [read]);
   useEffect(() => {
-    void refresh();
-  }, [refresh]);
+    if (enabled) void refresh();
+  }, [refresh, enabled]);
   return { data, error, loading, refresh };
 }
 
-export const useRelayAccount = (): Reading<RelayAccount> => useReading(checkRelayStatus);
+/** The signed-in patron's relay account; pass false while signed out to skip the call. */
+export const useRelayAccount = (enabled = true): Reading<RelayAccount> => useReading(checkRelayStatus, enabled);
 export const useRelayMetrics = (): Reading<RelayMetrics> => useReading(getRelayMetrics);

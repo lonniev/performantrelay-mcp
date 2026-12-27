@@ -1,16 +1,24 @@
-/** Remaining relay usage, and buying more with a quick-pick tranche. */
+/** The npub's relay event budget, and buying more prepaid publishes with a tranche. */
 
 import { useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { formatSats } from "@tollbooth-dpyc/web";
-import { useBalance } from "@tollbooth-dpyc/web/react";
-import AccountTiles from "../components/AccountTiles.tsx";
+import { tourTarget, useBalance, useTour } from "@tollbooth-dpyc/web/react";
 import FieldLabel from "../components/FieldLabel.tsx";
-import { eventsFor, MAX_PURCHASE_SATS, MIN_PURCHASE_SATS, purchaseRelayUsage, TRANCHES, validPurchase } from "../lib/relay.ts";
+import RelayBudget from "../components/RelayBudget.tsx";
+import TrancheCards, { type TranchePick } from "../components/TrancheCards.tsx";
+import UsageFlow from "../components/UsageFlow.tsx";
+import {
+  eventsFor,
+  MAX_PURCHASE_SATS,
+  MIN_PURCHASE_SATS,
+  purchaseRelayUsage,
+  RELAY_URL,
+  TRANCHES,
+  validPurchase,
+} from "../lib/relay.ts";
 import { useRelayAccount } from "../lib/useRelay.ts";
 import { useT } from "../i18n/index.ts";
-
-type TranchePick = (typeof TRANCHES)[number] | "custom";
 
 function initialPick(param: string | null): { pick: TranchePick; custom: string } {
   const n = Number(param);
@@ -21,6 +29,7 @@ function initialPick(param: string | null): { pick: TranchePick; custom: string 
 
 export default function Usage() {
   const t = useT();
+  useTour("usage");
   const [params] = useSearchParams();
   const account = useRelayAccount();
   const balance = useBalance();
@@ -51,41 +60,30 @@ export default function Usage() {
     }
   };
 
-  const label = (n: number) => (n === TRANCHES[0] ? `${t("usage.trial")} · ${formatSats(n)}` : formatSats(n));
-
   return (
     <div className="page grid max-w-4xl gap-4">
-      <h1 className="text-2xl font-semibold">{t("usage.title")}</h1>
-      {account.data && <AccountTiles account={account.data} />}
+      <div>
+        <h1 className="text-2xl font-semibold">{t("usage.title")}</h1>
+        <p className="mt-1 text-sm text-[var(--tb-muted)]">{t("usage.lead", { relay: RELAY_URL })}</p>
+      </div>
+      <div {...tourTarget("usage.flow")}>
+        <UsageFlow />
+      </div>
+      {account.data && (
+        <div {...tourTarget("usage.budget")}>
+          <RelayBudget account={account.data} />
+        </div>
+      )}
       {account.error && <p className="card p-4 text-sm">{account.error}</p>}
 
-      <section className="card grid gap-4 p-5">
-        <h2 className="text-lg font-medium">{t("usage.buy")}</h2>
-        <div className="grid gap-2">
+      <section className="card grid gap-4 p-4 sm:p-5">
+        <div>
+          <h2 className="text-lg font-medium">{t("usage.buy")}</h2>
+          <p className="mt-1 text-sm text-[var(--tb-muted)]">{t("usage.buySays", { relay: RELAY_URL })}</p>
+        </div>
+        <div className="grid gap-2" {...tourTarget("usage.tranches")}>
           <FieldLabel label={t("usage.tranche")} tip={t("usage.trancheTip")} />
-          <div className="flex flex-wrap gap-2" role="radiogroup" aria-label={t("usage.tranche")}>
-            {TRANCHES.map((n) => (
-              <button
-                key={n}
-                type="button"
-                role="radio"
-                aria-checked={pick === n}
-                className={pick === n ? "chip chip-on" : "chip"}
-                onClick={() => setPick(n)}
-              >
-                {label(n)}
-              </button>
-            ))}
-            <button
-              type="button"
-              role="radio"
-              aria-checked={pick === "custom"}
-              className={pick === "custom" ? "chip chip-on" : "chip"}
-              onClick={() => setPick("custom")}
-            >
-              {t("usage.custom")}
-            </button>
-          </div>
+          <TrancheCards pick={pick} onPick={setPick} msatsPerEvent={msatsPerEvent} />
         </div>
         {pick === "custom" && (
           <div className="grid max-w-xs gap-1">
@@ -103,17 +101,33 @@ export default function Usage() {
             />
           </div>
         )}
-        {events !== null && <p className="text-sm text-[var(--tb-muted)]">{t("usage.buys", { count: events.toLocaleString() })}</p>}
+        {events !== null && (
+          <p className="text-sm text-[var(--tb-muted)]">{t("usage.buys", { count: events.toLocaleString(), relay: RELAY_URL })}</p>
+        )}
         <div className="flex flex-wrap items-center gap-3">
-          <button type="button" className="chip chip-accent" disabled={!ok || busy} onClick={() => void buy()}>
+          <button
+            type="button"
+            className="chip chip-accent"
+            disabled={!ok || busy}
+            onClick={() => void buy()}
+            {...tourTarget("usage.buy")}
+          >
             {busy ? t("usage.working") : t("usage.submit", { sats: ok ? formatSats(sats) : "…" })}
           </button>
           <Link to="/wallet" className="text-sm underline">
             {t("usage.lowCredits")}
           </Link>
         </div>
-        {done && <p className="text-sm text-[var(--tb-ok)]" role="status">{done}</p>}
-        {error && <p className="text-sm text-[var(--tb-danger)]" role="alert">{error}</p>}
+        {done && (
+          <p className="text-sm text-[var(--tb-ok)]" role="status">
+            {done}
+          </p>
+        )}
+        {error && (
+          <p className="text-sm text-[var(--tb-danger)]" role="alert">
+            {error}
+          </p>
+        )}
       </section>
     </div>
   );

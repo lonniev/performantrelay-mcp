@@ -5,7 +5,7 @@ import { Link } from "react-router-dom";
 import { Flag, Gauge, Lock, Trophy } from "lucide-react";
 import { generateSecretKey, type VerifiedEvent } from "nostr-tools";
 import { defaultSigner, npubToHex, secretKeySigner, type Signer } from "@tollbooth-dpyc/web";
-import { useSession } from "@tollbooth-dpyc/web/react";
+import { tourTarget, useSession, useTour } from "@tollbooth-dpyc/web/react";
 import FieldLabel from "../components/FieldLabel.tsx";
 import LatencyBars, { type BarRow } from "../components/LatencyBars.tsx";
 import NetworkStages from "../components/NetworkStages.tsx";
@@ -65,6 +65,7 @@ const pingMs = (p: RelayRun["pings"][number]) => p.deliverMs ?? p.writeMs;
 
 export default function Speedometer() {
   const t = useT();
+  useTour("speedometer");
   const session = useSession();
   const account = useRelayAccount();
   const patronHex = patronHexOf(session.npub);
@@ -255,7 +256,7 @@ export default function Speedometer() {
         </div>
 
         <div className="cockpit-run">
-          <button type="button" className="chip chip-sm chip-accent race-run" disabled={!ready} onClick={() => void race()}>
+          <button type="button" {...tourTarget("speedometer.run")} className="chip chip-sm chip-accent race-run" disabled={!ready} onClick={() => void race()}>
             {phase === "signing" ? t("speed.signing", { count: pings }) : phase === "racing" ? t("speed.running") : t("speed.run")}
           </button>
           <span className="text-xs text-[var(--tb-muted)]" data-testid="race-plan">
@@ -313,7 +314,7 @@ export default function Speedometer() {
           )}
         </div>
         )}
-        <div className={shown ? "cockpit-mid" : "cockpit-mid cockpit-mid-idle"}>
+        <div className={shown ? "cockpit-mid" : "cockpit-mid cockpit-mid-idle"} {...tourTarget("speedometer.stages")}>
         <NetworkStages
           stage={selectedStage}
           run={selectedRun}

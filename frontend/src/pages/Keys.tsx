@@ -3,8 +3,9 @@
 import { useState } from "react";
 import { KeyRound, Trash2 } from "lucide-react";
 import { nip07Signer, npubToHex, type Signer } from "@tollbooth-dpyc/web";
-import { NpubChip, useSession } from "@tollbooth-dpyc/web/react";
+import { NpubChip, tourTarget, useSession, useTour } from "@tollbooth-dpyc/web/react";
 import FieldLabel from "../components/FieldLabel.tsx";
+import KeysExplainer from "../components/KeysExplainer.tsx";
 import StatusBadge from "../components/StatusBadge.tsx";
 import { npubOf, parseProof, proofTemplate, signProofWith, signProofWithNsec } from "../lib/proof.ts";
 import { registerRelayPubkey, revokeRelayAccess, unregisterRelayPubkey } from "../lib/relay.ts";
@@ -16,14 +17,21 @@ type Method = (typeof METHODS)[number];
 
 export default function Keys() {
   const t = useT();
+  useTour("keys");
   const session = useSession();
   const account = useRelayAccount();
   const patronHex = npubToHex(session.npub);
   const funded = account.data?.funded === true;
   return (
     <div className="page grid max-w-4xl gap-4">
-      <h1 className="text-2xl font-semibold">{t("keys.title")}</h1>
-      <section className="card grid gap-2 p-5">
+      <div>
+        <h1 className="text-2xl font-semibold">{t("keys.title")}</h1>
+        <p className="mt-1 text-sm text-[var(--tb-muted)]">{t("keys.lead")}</p>
+      </div>
+      <div {...tourTarget("keys.explain")}>
+        <KeysExplainer />
+      </div>
+      <section className="card grid gap-2 p-5" {...tourTarget("keys.you")}>
         <div className="flex flex-wrap items-center gap-2">
           <h2 className="text-lg font-medium">{t("keys.you")}</h2>
           {account.data && <StatusBadge status={account.data.status} />}
@@ -32,7 +40,7 @@ export default function Keys() {
         <p className="text-sm text-[var(--tb-muted)]">{t("keys.youSays")}</p>
       </section>
 
-      <section className="card grid gap-3 p-5">
+      <section className="card grid gap-3 p-5" {...tourTarget("keys.service")}>
         <div>
           <h2 className="text-lg font-medium">{t("keys.registered")}</h2>
           <p className="text-sm text-[var(--tb-muted)]">{t("keys.registeredSays")}</p>
@@ -42,6 +50,7 @@ export default function Keys() {
 
       <section className="card grid gap-3 p-5">
         <h2 className="text-lg font-medium">{t("keys.add")}</h2>
+        <p className="text-sm text-[var(--tb-muted)]">{t("keys.addSays")}</p>
         {funded ? (
           <RegisterForm patronHex={patronHex} onDone={account.refresh} />
         ) : (
@@ -228,7 +237,7 @@ function RevokePanel({ onDone }: { onDone: () => Promise<void> }) {
     }
   };
   return (
-    <section className="card danger-zone grid gap-2 p-5">
+    <section className="card danger-zone grid gap-2 p-5" {...tourTarget("keys.revoke")}>
       <h2 className="text-lg font-medium">{t("keys.revoke")}</h2>
       <p className="text-sm text-[var(--tb-muted)]">{t("keys.revokeSays")}</p>
       <div className="flex flex-wrap gap-2">

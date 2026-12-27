@@ -12,6 +12,8 @@ configureTollbooth({
   mcpUrl: (import.meta.env.VITE_MCP_URL as string) || "/mcp",
   operatorUrl: "https://performantrelay-mcp.fastmcp.app",
   quietTools: ["check_relay_status", "get_relay_metrics", "session_status", "check_balance"],
+  // Public, and takes no npub: without this the client adds npub and the tool refuses it.
+  extraBootstrapTools: ["get_relay_metrics"],
 });
 
 configureDebugLog({ persist: true });

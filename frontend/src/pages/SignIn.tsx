@@ -1,11 +1,12 @@
 /** The sign-in page: the package gate, and nothing else stacked on it. */
 
 import type { ReactNode } from "react";
-import { LanguageChooser, ThemeToggle } from "@tollbooth-dpyc/web/react";
+import { LanguageChooser, ThemeToggle, useTour } from "@tollbooth-dpyc/web/react";
 import { useT } from "../i18n/index.ts";
 
 export default function SignIn({ gate }: { gate: ReactNode }) {
   const t = useT();
+  useTour("signin");
   return (
     <div className="page grid max-w-2xl gap-4">
       <div>

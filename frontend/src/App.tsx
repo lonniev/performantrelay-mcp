@@ -1,8 +1,10 @@
-import { lazy, Suspense, type ReactNode } from "react";
+import { lazy, Suspense, useMemo, type ReactNode } from "react";
 import { BrowserRouter, Link, Navigate, Route, Routes, useLocation } from "react-router-dom";
-import { Activity, Coins, Gauge, Home, KeyRound, Lightbulb, Zap } from "lucide-react";
-import { AppShell, SiteNav, matchesPath, useAppShell, useDebugLog, type SiteNavClassNames } from "@tollbooth-dpyc/web/react";
+import { Activity, BookOpen, Coins, Gauge, Home, KeyRound, Lightbulb, Zap } from "lucide-react";
+import { AppShell, SiteNav, TourProvider, matchesPath, useAppShell, useDebugLog, type SiteNavClassNames } from "@tollbooth-dpyc/web/react";
 import BalanceChip from "./components/BalanceChip.tsx";
+import RelayBudgetChip from "./components/RelayBudgetChip.tsx";
+import { tours } from "./lib/tours.ts";
 import Overview from "./pages/Overview.tsx";
 import SignIn from "./pages/SignIn.tsx";
 import Guide from "./pages/Guide.tsx";
@@ -61,6 +63,7 @@ function Nav() {
         { href: "/speedometer", label: t("nav.speedometer"), icon: <Gauge size={16} aria-hidden /> },
         { href: "/sla", label: t("nav.sla"), icon: <Activity size={16} aria-hidden /> },
         { href: "/use-cases", label: t("nav.useCases"), icon: <Lightbulb size={16} aria-hidden /> },
+        { href: "/guide", label: t("nav.guide"), icon: <BookOpen size={16} aria-hidden /> },
         { href: "/wallet", label: t("nav.wallet"), icon: <Coins size={16} aria-hidden /> },
       ]
     : [
@@ -82,7 +85,10 @@ function Nav() {
         collapse="(max-width: 767px)"
         trailing={
           session.signedIn ? (
-            <BalanceChip />
+            <>
+              <RelayBudgetChip />
+              <BalanceChip />
+            </>
           ) : (
             <Link to="/signin" className="chip chip-accent">
               {t("nav.signIn")}
@@ -145,8 +151,10 @@ function Site() {
   const t = useT();
   const { session, gate } = useAppShell();
   useDebugLog();
+  const shown = useMemo(() => tours(t), [t]);
   return (
     <BrowserRouter>
+      <TourProvider tours={shown}>
       <Nav />
       <main className="flex-1">
         <Suspense fallback={<p className="page muted text-sm">{t("app.loading")}</p>}>
@@ -173,6 +181,7 @@ function Site() {
         </Suspense>
       </main>
       <Footer />
+      </TourProvider>
     </BrowserRouter>
   );
 }

@@ -49,8 +49,8 @@ beforeEach(() => {
 describe("Usage", () => {
   it("starts on the 100-sat trial and shows what it buys", async () => {
     show();
-    expect(await screen.findByText("Buys about 10,000 billed events.")).toBeInTheDocument();
-    expect(screen.getByRole("radio", { name: "Trial · 100" })).toHaveAttribute("aria-checked", "true");
+    expect(await screen.findByText("Buys about 10,000 billed event publishes on wss://performant.tollbooth-dpyc.org.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Trial/ })).toHaveAttribute("aria-pressed", "true");
     expect(screen.getByRole("button", { name: "Purchase 100 sats" })).toBeEnabled();
   });
 
@@ -70,10 +70,10 @@ describe("Usage", () => {
       already_applied: false,
     });
     show();
-    await screen.findByText("Buys about 10,000 billed events.");
-    fireEvent.click(screen.getByRole("radio", { name: "1,000" }));
+    await screen.findByText("Buys about 10,000 billed event publishes on wss://performant.tollbooth-dpyc.org.");
+    fireEvent.click(screen.getByRole("button", { name: /Steady/ }));
     fireEvent.click(screen.getByRole("button", { name: "Purchase 1,000 sats" }));
-    expect(await screen.findByRole("status")).toHaveTextContent("Added 1,000 sats of relay usage.");
+    expect(await screen.findByText("Added 1,000 sats of relay usage.")).toHaveAttribute("role", "status");
     expect(purchaseRelayUsage).toHaveBeenCalledWith(1000);
     await waitFor(() => expect(checkRelayStatus).toHaveBeenCalledTimes(2));
     expect(refreshBalance).toHaveBeenCalledOnce();
@@ -82,8 +82,64 @@ describe("Usage", () => {
   it("shows the server's refusal", async () => {
     vi.mocked(purchaseRelayUsage).mockRejectedValue(new Error("Insufficient balance"));
     show();
-    await screen.findByText("Buys about 10,000 billed events.");
+    await screen.findByText("Buys about 10,000 billed event publishes on wss://performant.tollbooth-dpyc.org.");
     fireEvent.click(screen.getByRole("button", { name: "Purchase 100 sats" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Insufficient balance");
+  });
+});
+
+const funded: RelayAccount = {
+  ...unfunded,
+  funded: true,
+  status: "active",
+  remaining_sats: 100,
+  estimated_events_remaining: 10_000,
+  purchased_sats: 500,
+  events_billed: 40_000,
+};
+
+describe("Usage clarity", () => {
+  it("draws four thematic tranche cards with sats and event volume", async () => {
+    vi.mocked(checkRelayStatus).mockResolvedValue(funded);
+    const { container } = show();
+    await screen.findByTestId("relay-budget");
+    const cards = [...container.querySelectorAll(".tranche-card")];
+    expect(cards.map((c) => c.getAttribute("data-tranche"))).toEqual(["100", "1000", "10000", "custom"]);
+    expect(cards.map((c) => c.querySelector("svg[data-art]")?.getAttribute("data-art"))).toEqual([
+      "trial",
+      "steady",
+      "turbo",
+      "custom",
+    ]);
+    expect(cards[1]).toHaveTextContent("1,000 sats");
+    expect(cards[1]).toHaveTextContent("≈ 100,000 events");
+    expect(cards[2]).toHaveTextContent("≈ 1,000,000 events");
+    fireEvent.click(cards[3]);
+    expect(cards[3]).toHaveAttribute("aria-pressed", "true");
+    expect(cards[0]).toHaveAttribute("aria-pressed", "false");
+  });
+
+  it("explains the three steps from Credits to publishing", async () => {
+    show();
+    const flow = await screen.findByTestId("usage-flow");
+    expect(flow).toHaveTextContent("Top up Tollbooth Credits");
+    expect(flow).toHaveTextContent("Buy a relay usage tranche");
+    expect(flow).toHaveTextContent("Publish on PerformantRelay");
+    expect(flow).toHaveTextContent("wss://performant.tollbooth-dpyc.org");
+  });
+
+  it("separates the relay event budget from the Tollbooth Credits wallet", async () => {
+    vi.mocked(checkRelayStatus).mockResolvedValue(funded);
+    show();
+    const budget = await screen.findByTestId("relay-budget");
+    expect(budget).toHaveTextContent("Relay event budget");
+    expect(budget).toHaveTextContent("≈ 10,000 events left");
+    expect(budget).toHaveTextContent("Consumed");
+    expect(budget).toHaveTextContent("400 sats");
+    expect(budget).toHaveTextContent("Tollbooth Credits wallet");
+    expect(budget).toHaveTextContent("5,000 sats");
+    const meter = screen.getByRole("meter", { name: "Relay event budget" });
+    expect(meter).toHaveAttribute("aria-valuenow", "20");
+    expect(screen.getByRole("link", { name: "Top up Credits" })).toHaveAttribute("href", "/wallet");
   });
 });

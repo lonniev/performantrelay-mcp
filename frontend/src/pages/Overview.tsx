@@ -3,12 +3,14 @@
 import { useMemo } from "react";
 import { Link } from "react-router-dom";
 import { Gauge, ShieldCheck, Zap } from "lucide-react";
-import { LanguageChooser, QuoteScroller, ThemeToggle } from "@tollbooth-dpyc/web/react";
+import { LanguageChooser, QuoteScroller, ThemeToggle, tourTarget, useTour } from "@tollbooth-dpyc/web/react";
 import CopyBox from "../components/CopyBox.tsx";
+import MetricsNotice from "../components/MetricsNotice.tsx";
+import RelayBudget from "../components/RelayBudget.tsx";
 import SlaStrip from "../components/SlaStrip.tsx";
 import { RELAY_URL, TRANCHES } from "../lib/relay.ts";
 import { shuffledQuotes } from "../lib/quotes.ts";
-import { useRelayMetrics } from "../lib/useRelay.ts";
+import { useRelayAccount, useRelayMetrics } from "../lib/useRelay.ts";
 import { useT } from "../i18n/index.ts";
 
 const CARDS = [
@@ -19,12 +21,23 @@ const CARDS = [
 
 export default function Overview({ signedIn }: { signedIn: boolean }) {
   const t = useT();
+  useTour("overview");
   const sla = useRelayMetrics();
+  const account = useRelayAccount(signedIn);
   const trial = `/usage?sats=${TRANCHES[0]}`;
   const lines = useMemo(() => shuffledQuotes(t), [t]);
   return (
     <div className="page grid gap-5">
-      <section className="hero hero-art hero-plain card">
+      <section className="hero hero-art hero-painted card" {...tourTarget("overview.hero")}>
+        <img
+          className="hero-picture"
+          src="/images/use-cases/approval.webp"
+          alt={t("overview.heroAlt")}
+          width={960}
+          height={720}
+          decoding="async"
+          fetchPriority="high"
+        />
         <div className="hero-words grid gap-3">
           <div>
             <h1 className="hero-title">{t("app.brand")}</h1>
@@ -45,9 +58,18 @@ export default function Overview({ signedIn }: { signedIn: boolean }) {
         </div>
       </section>
 
-      <section className="card grid gap-4 p-5">
+      {signedIn && account.data && (
+        <div {...tourTarget("overview.budget")}>
+          <RelayBudget account={account.data} />
+        </div>
+      )}
+
+      <section className="card grid gap-4 p-5" {...tourTarget("overview.relay")}>
         <CopyBox label={t("overview.relayUrl")} value={RELAY_URL} tip={t("overview.relayUrlTip")} />
-        {sla.data ? <SlaStrip metrics={sla.data} /> : sla.error ? <p className="muted text-sm">{t("sla.unavailable")}</p> : null}
+        <div className="grid gap-3" {...tourTarget("overview.sla")}>
+          {sla.data && <SlaStrip metrics={sla.data} />}
+          <MetricsNotice metrics={sla.data} error={sla.error} />
+        </div>
       </section>
 
       <section className="grid gap-3 md:grid-cols-3">

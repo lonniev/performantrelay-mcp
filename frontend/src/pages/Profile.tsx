@@ -2,11 +2,13 @@
 
 import { useEffect, useState } from "react";
 import { npubCard, type NpubCard } from "@tollbooth-dpyc/web";
-import { AccountPage, Avatar, LanguageChooser, NostrProfilePanel, useAppShell, useSession } from "@tollbooth-dpyc/web/react";
+import { AccountPage, Avatar, LanguageChooser, NostrProfilePanel, useAppShell, useSession, useTour } from "@tollbooth-dpyc/web/react";
+import TutorialSwitch from "../components/TutorialSwitch.tsx";
 import { useT } from "../i18n/index.ts";
 
 export default function Profile() {
   const { status } = useAppShell();
+  useTour("account", { ready: true });
   const session = useSession();
   const t = useT();
   const [card, setCard] = useState<NpubCard | null>(null);
@@ -47,6 +49,7 @@ export default function Profile() {
                   <LanguageChooser classNames={{ root: "flex flex-wrap gap-2", chip: "chip", active: "chip chip-on" }} />
                 </div>
               </section>
+              <TutorialSwitch />
             </>
           ),
         }}

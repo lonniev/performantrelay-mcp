@@ -286,8 +286,9 @@ describe("speedometer single-pane cockpit", () => {
     const diagram = screen.getByTestId("network-stages");
     for (const stage of ["connect", "write", "delivery", "read"]) {
       const node = within(diagram).getByTestId(`stage-${stage}`);
-      expect(node).toHaveAttribute("data-state", "idle");
-      expect(within(node).getByTestId(`stage-${stage}-ms`)).toHaveTextContent("—");
+      // Before a race the cockpit is a ghosted sample of a finished race.
+      expect(node).toHaveAttribute("data-state", "done");
+      expect(within(node).getByTestId(`stage-${stage}-ms`)).not.toHaveTextContent("—");
     }
     expect(within(diagram).getByTestId("stage-connect")).toHaveTextContent("1 · Connect");
     expect(within(diagram).getByTestId("stage-write")).toHaveTextContent("EVENT → OK");
@@ -483,5 +484,79 @@ describe("speedometer round-trip scoring and relay selection", () => {
     await waitFor(() => expect(raceRelay).toHaveBeenCalledTimes(8));
     await waitFor(() => expect(screen.getByTestId("live-race")).toHaveAttribute("data-phase", "done"));
     await waitFor(() => expect(screen.getByTestId("network-stages")).toHaveAttribute("data-relay", "relay.damus.io"));
+  });
+});
+
+describe("speedometer sample preview", () => {
+  it("ghosts a labeled sample of the finished cockpit before a race", async () => {
+    show();
+    const banner = screen.getByTestId("sample-preview-banner");
+    expect(banner).toHaveTextContent("Sample preview");
+    expect(banner).toHaveTextContent("These are example timings, not a measurement.");
+    expect(within(banner).getByRole("button", { name: "Run a live race" })).toBeInTheDocument();
+    const ghost = screen.getByTestId("sample-preview");
+    expect(ghost).toHaveClass("sample-ghost");
+    expect(ghost).toHaveAttribute("aria-hidden", "true");
+    expect(within(ghost).getByTestId("gauge-performant.tollbooth-dpyc.org")).toBeInTheDocument();
+    expect(within(ghost).getByTestId("race-track")).toBeInTheDocument();
+    expect(within(ghost).getByTestId("finish")).toBeInTheDocument();
+    expect(within(ghost).getByTestId("metrics-sample")).toBeInTheDocument();
+    expect(within(ghost).getByTestId("lane-performant.tollbooth-dpyc.org")).toHaveTextContent("5/5 · 162 ms");
+    // Lanes in the preview are not buttons, so nothing can be picked before a live race.
+    expect(within(ghost).queryAllByRole("button")).toHaveLength(0);
+    expect(screen.queryByTestId("live-race")).toBeNull();
+    expect(raceRelay).not.toHaveBeenCalled();
+  });
+
+  it("offers visitors Sign in and a starter tranche instead of a run button", async () => {
+    vi.mocked(checkRelayStatus).mockClear();
+    state.signedIn = false;
+    state.npub = "";
+    show();
+    const banner = screen.getByTestId("sample-preview-banner");
+    expect(within(banner).getByRole("link", { name: "Sign in" })).toHaveAttribute("href", "/signin");
+    expect(within(banner).getByRole("link", { name: "Buy a 100-sat starter tranche" })).toHaveAttribute("href", "/usage?sats=100");
+    expect(screen.getByTestId("sample-preview")).toBeInTheDocument();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(checkRelayStatus).not.toHaveBeenCalled();
+  });
+
+  it("drops the sample the moment a live race starts, and never shows it again after the finish", async () => {
+    let release!: () => void;
+    gate.hold = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    // Earlier cases swap in their own timings; use a race that pauses mid-flight.
+    vi.mocked(raceRelay).mockImplementation(async (url, events, _deps, onProgress) => {
+      const fast = url.includes("performant");
+      const run: RelayRun = { url, connectMs: 1, readMs: 1, error: null, pings: [] };
+      const report = (stage: RaceProgress["stage"]) =>
+        onProgress?.({ url, stage, total: events.length, run: { ...run, pings: [...run.pings] } });
+      report("subscribed");
+      for (const [i] of events.entries()) {
+        run.pings.push({ n: i + 1, writeMs: fast ? 124 : 151, deliverMs: fast ? 180 : 220, ok: true, message: "" });
+        report("ping");
+        if (gate.hold && i === 1) await gate.hold;
+      }
+      report("done");
+      return run;
+    });
+    show();
+    expect(screen.getByTestId("sample-preview")).toBeInTheDocument();
+    await waitFor(() => expect(runButton()).toBeEnabled());
+    fireEvent.click(runButton());
+    await waitFor(() => expect(screen.getByTestId("live-race")).toHaveAttribute("data-phase", "racing"));
+    expect(screen.queryByTestId("sample-preview")).toBeNull();
+    expect(screen.queryByTestId("sample-preview-banner")).toBeNull();
+    expect(screen.queryByTestId("metrics-sample")).toBeNull();
+    // The sample's 162 ms never appears while the live race is in flight.
+    expect(screen.getByTestId("lane-performant.tollbooth-dpyc.org")).not.toHaveTextContent("162 ms");
+    expect(document.body.textContent).not.toContain("162 ms");
+    release();
+    await screen.findByTestId("finish");
+    expect(screen.queryByTestId("sample-preview")).toBeNull();
+    expect(screen.queryByText("Sample preview")).toBeNull();
+    expect(screen.getByTestId("live-race")).toHaveAttribute("data-phase", "done");
+    expect(screen.getByTestId("lane-performant.tollbooth-dpyc.org")).toHaveTextContent("5/5 · 180 ms");
   });
 });

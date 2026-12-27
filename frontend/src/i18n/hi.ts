@@ -461,6 +461,16 @@ const words: Translation = {
   "tour.guide.steps.says": "साइन इन से लेकर रिले के बेंचमार्क तक इन चरणों का पालन करें।",
   "tour.guide.tutorial.title": "लाइव ट्यूटोरियल",
   "tour.guide.tutorial.says": "हर पेज अपने नियंत्रणों का छोटा निर्देशित टूर देता है; इसे अपनी प्रोफ़ाइल से प्रबंधित करें।",
+  "nav.usageTutorial": "उपयोग और ट्यूटोरियल",
+  "hub.tabs": "उपयोग और ट्यूटोरियल",
+  "hub.signInSays": "अपना रिले इवेंट बजट देखने और उपयोग ट्रांश ख़रीदने के लिए अपने npub से साइन इन करें। नए हैं? ट्यूटोरियल टैब आपको कदम-दर-कदम समझाता है।",
+  "profile.balances": "आपके बैलेंस",
+  "profile.relayBudgetLink": "उपयोग देखें और ट्रांश ख़रीदें",
+  "profile.creditsLink": "क्रेडिट खोलें",
+  "speed.sampleBadge": "नमूना पूर्वावलोकन",
+  "speed.sampleSays": "ये उदाहरण समय हैं, माप नहीं। अपने ब्राउज़र से असली राउंड-ट्रिप समय देखने के लिए असली दौड़ चलाएँ।",
+  "speed.sampleRun": "असली दौड़ चलाएँ",
+  "speed.sampleBuy": "100 sats का स्टार्टर ट्रांश ख़रीदें",
 };
 
 export default words;

@@ -461,6 +461,16 @@ const words: Translation = {
   "tour.guide.steps.says": "Sigue estos pasos desde el inicio de sesión hasta medir el relé.",
   "tour.guide.tutorial.title": "Tutorial en vivo",
   "tour.guide.tutorial.says": "Cada página ofrece un breve recorrido guiado por sus controles; gestiónalo desde tu Perfil.",
+  "nav.usageTutorial": "Uso y tutorial",
+  "hub.tabs": "Uso y tutorial",
+  "hub.signInSays": "Inicia sesión con tu npub para ver tu presupuesto de eventos del relé y comprar un tramo de uso. ¿Eres nuevo? La pestaña Tutorial te guía.",
+  "profile.balances": "Tus saldos",
+  "profile.relayBudgetLink": "Ver el uso y comprar un tramo",
+  "profile.creditsLink": "Abrir Créditos",
+  "speed.sampleBadge": "Vista de ejemplo",
+  "speed.sampleSays": "Estos son tiempos de ejemplo, no una medición. Inicia una carrera real para ver los tiempos de ida y vuelta desde tu propio navegador.",
+  "speed.sampleRun": "Iniciar una carrera real",
+  "speed.sampleBuy": "Comprar un tramo inicial de 100 sats",
 };
 
 export default words;

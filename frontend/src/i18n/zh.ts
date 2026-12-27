@@ -461,6 +461,16 @@ const words: Translation = {
   "tour.guide.steps.says": "按照这些步骤，从登录到对中继进行基准测试。",
   "tour.guide.tutorial.title": "实时教程",
   "tour.guide.tutorial.says": "每个页面都提供控件的简短导览；可在“个人资料”中管理。",
+  "nav.usageTutorial": "用量与教程",
+  "hub.tabs": "用量与教程",
+  "hub.signInSays": "使用你的 npub 登录，即可查看中继事件预算并购买用量套餐。初次使用？“教程”标签页会带你逐步了解。",
+  "profile.balances": "你的余额",
+  "profile.relayBudgetLink": "查看用量并购买套餐",
+  "profile.creditsLink": "打开积分",
+  "speed.sampleBadge": "示例预览",
+  "speed.sampleSays": "这些是示例耗时，并非实测结果。运行一次真实赛跑，即可查看从你自己的浏览器测得的真实往返时间。",
+  "speed.sampleRun": "运行真实赛跑",
+  "speed.sampleBuy": "购买 100 sats 入门套餐",
 };
 
 export default words;

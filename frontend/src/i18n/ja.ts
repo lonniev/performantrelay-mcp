@@ -461,6 +461,16 @@ const words: Translation = {
   "tour.guide.steps.says": "サインインからリレーのベンチマークまで、このステップに沿って進めます。",
   "tour.guide.tutorial.title": "ライブチュートリアル",
   "tour.guide.tutorial.says": "各ページは操作項目の短いガイドツアーを提供します。プロフィールから管理できます。",
+  "nav.usageTutorial": "利用とチュートリアル",
+  "hub.tabs": "利用とチュートリアル",
+  "hub.signInSays": "npub でサインインすると、リレーのイベント予算を確認し、利用トランシェを購入できます。初めての方は「チュートリアル」タブをご覧ください。",
+  "profile.balances": "あなたの残高",
+  "profile.relayBudgetLink": "利用状況を見てトランシェを購入",
+  "profile.creditsLink": "クレジットを開く",
+  "speed.sampleBadge": "サンプルプレビュー",
+  "speed.sampleSays": "これは測定値ではなく、サンプルの時間です。実際のレースを実行すると、お使いのブラウザからの実際の往復時間を確認できます。",
+  "speed.sampleRun": "実際のレースを実行",
+  "speed.sampleBuy": "100 sats のスタータートランシェを購入",
 };
 
 export default words;

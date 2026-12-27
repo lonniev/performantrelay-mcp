@@ -1637,3 +1637,49 @@ button.race-run:disabled {
     transition: none;
   }
 }
+
+/* nostr.watch: a per-relay icon link on Race Track lanes and Top 5 rows, and the credit line. */
+.race-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.25rem;
+}
+.nostr-watch-link {
+  display: inline-grid;
+  place-items: center;
+  width: 1.375rem;
+  height: 1.375rem;
+  border-radius: 0.375rem;
+  flex: none;
+}
+.nostr-watch-link img {
+  width: 0.875rem;
+  height: 0.875rem;
+}
+.nostr-watch-link:hover {
+  background: var(--tb-surface-2);
+}
+.nostr-watch-link:focus-visible {
+  outline: 2px solid var(--tb-accent);
+  outline-offset: 1px;
+}
+.nostr-watch-link-dim {
+  opacity: 0.35;
+  filter: grayscale(1);
+}
+.nostr-watch-link-dim:hover,
+.nostr-watch-link-dim:focus-visible {
+  opacity: 0.7;
+}
+.leaderboard-row {
+  grid-template-columns: auto minmax(0, 1fr) auto;
+}
+.nostr-watch-credit {
+  font-size: 0.7rem;
+  line-height: 1.35;
+  color: var(--tb-muted);
+}
+.nostr-watch-credit a {
+  text-decoration: underline;
+}

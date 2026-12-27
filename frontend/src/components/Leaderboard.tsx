@@ -4,6 +4,7 @@ import { Medal, Trophy } from "lucide-react";
 import { shortNpub } from "@tollbooth-dpyc/web";
 import { useTimezone } from "@tollbooth-dpyc/web/react";
 import FieldLabel from "./FieldLabel.tsx";
+import NostrWatchLink from "./NostrWatchLink.tsx";
 import { DATE_ONLY, formatUnix } from "../lib/dates.ts";
 import { RELAY_URL, type BoardEntry } from "../lib/relay.ts";
 import { formatMs } from "../lib/stats.ts";
@@ -19,12 +20,15 @@ export default function Leaderboard({
   error,
   loading,
   status,
+  listed,
 }: {
   board: readonly BoardEntry[] | null;
   error: string | null;
   loading: boolean;
   /** One line about the last submission, if any. */
   status?: string | null;
+  /** Whether nostr.watch is likely to list the relay, which sets its icon's strength. */
+  listed: (url: string) => boolean;
 }) {
   const t = useT();
   const [, zone] = useTimezone();
@@ -69,6 +73,7 @@ export default function Leaderboard({
                   {shortNpub(e.submitter_npub)}
                 </span>
               </span>
+              <NostrWatchLink url={e.relay_url} listed={listed(e.relay_url)} />
             </li>
           ))}
         </ol>

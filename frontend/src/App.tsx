@@ -7,6 +7,7 @@ import Overview from "./pages/Overview.tsx";
 import SignIn from "./pages/SignIn.tsx";
 import Sla from "./pages/Sla.tsx";
 import { useT } from "./i18n/index.ts";
+import { NostrWatchCredit } from "./components/NostrWatchLink.tsx";
 
 const UsageHub = lazy(() => import("./pages/UsageHub.tsx"));
 const Keys = lazy(() => import("./pages/Keys.tsx"));
@@ -137,6 +138,7 @@ function Footer() {
         </a>
       </div>
       <div className="mt-1">{t("app.footer")}</div>
+      <NostrWatchCredit className="mt-1" />
     </footer>
   );
 }

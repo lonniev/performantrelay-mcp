@@ -1,7 +1,6 @@
 import { finalizeEvent, generateSecretKey, getPublicKey, type VerifiedEvent } from "nostr-tools";
 import { describe, expect, it } from "vitest";
 import {
-  eligibleResults,
   matchesFilter,
   probeTemplate,
   raceAll,
@@ -156,7 +155,7 @@ describe("warm race", () => {
     expect(summarize(run).deliverP50).toBe(20);
   });
 
-  it("sends one visible warm-up ping first and leaves it out of the pings, the p50, the lane and the submission", async () => {
+  it("sends one visible warm-up ping first and leaves it out of the pings, the p50 and the lane", async () => {
     // The first EVENT on the warm connection is slow (a cold first ping); the scored ones are steady.
     // One lane, so the shared fake clock only counts this relay's own replies.
     const { deps, relays } = field({ [A]: { firstMs: 150, ms: 60 } });
@@ -176,10 +175,6 @@ describe("warm race", () => {
     expect(track.lanes[0]).toMatchObject({ warmup: "delivered", warmupMs: 150 });
     // A's cold first ping would have lengthened its lane by 150 ms had it been scored.
     expect(raceLeader(entries, 5, true)).toBe(A);
-
-    expect(eligibleResults(runs, 5)).toEqual([
-      { relay_url: A, attempted: 5, deliver_ms: [60, 60, 60, 60, 60] },
-    ]);
   });
 
   it("shows a missed warm-up without scoring it", async () => {
@@ -192,7 +187,6 @@ describe("warm race", () => {
     expect(lane.missed).toBe(0);
     expect(lane.delivered).toBe(5);
     expect(raceLeader([{ run: missedWarmup, done: true }], 5, true)).toBe(A);
-    expect(eligibleResults([missedWarmup], 5)).toHaveLength(1);
   });
 
   it("marks a relay that cannot connect or subscribe as not started, and does not penalize it in the race", async () => {
@@ -225,7 +219,6 @@ describe("warm race", () => {
     expect(track.anyMissed).toBe(false);
     expect(track.lanes[0].widthPct).toBe(100);
     expect(raceLeader(entries, 5, true)).toBe(A);
-    expect(eligibleResults(runs, 5).map((r) => r.relay_url)).toEqual([A]);
   });
 
   it("still counts a scored ping that is missed on a started relay", async () => {
@@ -235,6 +228,5 @@ describe("warm race", () => {
     const entries = runs.map((run) => ({ run, done: true }));
     expect(raceTrack(entries, 5).lanes[0].missed).toBe(1);
     expect(raceLeader(entries, 5, true)).toBe(B);
-    expect(eligibleResults(runs, 5).map((r) => r.relay_url)).toEqual([B]);
   });
 });

@@ -32,8 +32,8 @@ constraints) come from `register_standard_tools` in the
 | `performantrelay_revoke_relay_access` | free | Refuse all writes from the patron and its service keys |
 | `performantrelay_get_relay_metrics` | public | p50/p95 accept latency, uptime, sockets, counters, price and protocol policy |
 | `performantrelay_discover_public_relays` | public | Race-ready public relays for the Speedometer, from NIP-66 relay monitors (nostr.watch, then the verified relays, as fallbacks); cached for 3 hours |
-| `performantrelay_get_race_leaderboard` | public | The Speedometer's top 5 relays by browser-measured round-trip p50 over the last 30 days, best result per relay |
-| `performantrelay_submit_race_results` | free | Record one race's 100%-delivered results under the patron's proven npub (checked and rate-limited by the relay) |
+| `performantrelay_get_race_leaderboard` | public | The Speedometer's top 5 relays by official-race round-trip p50 over the last 30 days, best result per relay, with the vantage point the races ran from |
+| `performantrelay_run_race` | free | Run the official Speedometer race from the MCP's host: PerformantRelay plus 3 listed relays, 5, 10 or 20 pings after one unscored warm-up. Returns every lane's Connect, Read, Write and Delivery timings and records the 100%-delivered relays on the leaderboard. At most 6 races per hour per npub, 60 per hour in all and 2 at a time |
 
 The purchase debits first. If the relay cannot be reached after three attempts,
 the debit is rolled back. Retries reuse one grant id, so a lost reply never

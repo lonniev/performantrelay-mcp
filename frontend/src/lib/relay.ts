@@ -144,39 +144,80 @@ export interface BoardEntry {
   relay_url: string;
   p50_ms: number;
   pings: number;
+  /** The npub that asked for the official race. */
   submitter_pubkey: string;
   submitter_npub: string;
   recorded_at: number;
+  /** Where the official race ran from, e.g. "AWS us-east-1 (Virginia)". */
+  vantage: string;
 }
 
 export interface Leaderboard {
   success: boolean;
   size: number;
   window_days: number;
+  /** Where the MCP runs official races from. */
+  vantage: string;
   board: BoardEntry[];
   error?: string;
 }
 
-/** One relay's 100%-delivered race: the round trip of every ping, so the relay can recompute p50. */
-export interface RaceResult {
-  relay_url: string;
-  attempted: number;
-  deliver_ms: number[];
-}
-
-export interface SubmitAnswer extends Leaderboard {
-  /** Each submitted relay's rank on the board now, or null when it did not make the top 5. */
-  ranked: Record<string, number | null>;
-}
-
-/** Public: the top 5 relays by browser-measured round-trip p50 over the last 30 days. */
+/** Public: the top 5 relays by official-race round-trip p50 over the last 30 days. */
 export async function getRaceLeaderboard(): Promise<Leaderboard> {
   return refuse(await callTool<Leaderboard>("get_race_leaderboard", {}, { bestEffort: true }), "get_race_leaderboard");
 }
 
-/** Signed-in: records one race under the patron's proven npub. */
-export async function submitRaceResults(results: RaceResult[]): Promise<SubmitAnswer> {
-  return refuse(await callTool<SubmitAnswer>("submit_race_results", { results }), "submit_race_results");
+/** One ping of an official race, as the MCP measured it. */
+export interface OfficialPing {
+  n: number;
+  write_ms: number | null;
+  deliver_ms: number | null;
+  ok: boolean;
+  message: string;
+}
+
+/** One relay's lane of an official race. */
+export interface OfficialLane {
+  url: string;
+  not_started: boolean;
+  error: string | null;
+  connect_ms: number | null;
+  read_ms: number | null;
+  warmup: OfficialPing | null;
+  pings: OfficialPing[];
+}
+
+/** An official race: run by the MCP from its own host, the same for every observer. */
+export interface OfficialRace {
+  success: boolean;
+  race_id: string;
+  vantage: string;
+  /** ISO 8601, UTC. */
+  started_at: string;
+  pings: number;
+  leader: string | null;
+  relays: OfficialLane[];
+  leaderboard: {
+    size: number;
+    window_days: number;
+    recorded: boolean;
+    reason: string | null;
+    /** Each recorded relay's rank on the board now, or null when it did not make the top 5. */
+    ranked: Record<string, number | null>;
+    board: BoardEntry[] | null;
+  };
+  error?: string;
+}
+
+/** A race never runs longer than about 40 s on the MCP; this leaves room for the round trip. */
+export const OFFICIAL_RACE_TIMEOUT_MS = 90_000;
+
+/** Signed-in: the MCP runs the official race against these 3 relays and records it under the patron's npub. */
+export async function runOfficialRace(relays: readonly string[], pings: number): Promise<OfficialRace> {
+  return refuse(
+    await callTool<OfficialRace>("run_race", { relays: [...relays], pings }, { timeoutMs: OFFICIAL_RACE_TIMEOUT_MS }),
+    "run_race",
+  );
 }
 
 /** Whole purchase amounts the tool accepts. */

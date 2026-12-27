@@ -43,7 +43,7 @@ vi.mock("../lib/relay.ts", async () => {
     checkRelayStatus: vi.fn(),
     discoverPublicRelays: vi.fn(),
     getRaceLeaderboard: vi.fn(),
-    submitRaceResults: vi.fn(),
+    runOfficialRace: vi.fn(),
   };
 });
 
@@ -98,7 +98,7 @@ vi.mock("../lib/speedometer.ts", async () => {
   };
 });
 
-import { checkRelayStatus, discoverPublicRelays, getRaceLeaderboard, submitRaceResults } from "../lib/relay.ts";
+import { checkRelayStatus, discoverPublicRelays, getRaceLeaderboard, runOfficialRace, type OfficialRace } from "../lib/relay.ts";
 import { raceAll } from "../lib/speedometer.ts";
 import Speedometer, { raceSigner } from "./Speedometer.tsx";
 
@@ -132,6 +132,8 @@ const directory = (): RelayDirectory => ({
   ],
 });
 
+const VANTAGE = "AWS us-east-1 (Virginia)";
+
 const entry = (rank: number, relay_url: string, p50_ms: number): BoardEntry => ({
   rank,
   relay_url,
@@ -141,7 +143,41 @@ const entry = (rank: number, relay_url: string, p50_ms: number): BoardEntry => (
   submitter_npub: patronNpub,
   // Dec 27, 2026, midday UTC.
   recorded_at: 1_798_372_800,
+  vantage: VANTAGE,
 });
+
+const RIVALS = ["wss://relay.snort.social", "wss://offchain.pub", "wss://relay.primal.net"];
+
+/** What the MCP answers for an official race: PerformantRelay first, each lane with its own round trips. */
+const officialRace = (over: Partial<OfficialRace["leaderboard"]> = {}): OfficialRace => {
+  const lane = (url: string, ms: number) => ({
+    url,
+    not_started: false,
+    error: null,
+    connect_ms: 40,
+    read_ms: 20,
+    warmup: { n: 0, write_ms: 3, deliver_ms: 4, ok: true, message: "" },
+    pings: [1, 2, 3, 4, 5].map((n) => ({ n, write_ms: ms - 1, deliver_ms: ms, ok: true, message: "" })),
+  });
+  return {
+    success: true,
+    race_id: "race-1",
+    vantage: VANTAGE,
+    started_at: "2026-12-27T17:00:00Z",
+    pings: 5,
+    leader: "wss://performant.tollbooth-dpyc.org",
+    relays: [lane("wss://performant.tollbooth-dpyc.org", 2), ...RIVALS.map((url, i) => lane(url, 3 + i))],
+    leaderboard: {
+      size: 5,
+      window_days: 30,
+      recorded: true,
+      reason: null,
+      ranked: { "wss://performant.tollbooth-dpyc.org": 1, "wss://relay.snort.social": null },
+      board: [entry(1, "wss://performant.tollbooth-dpyc.org", 2)],
+      ...over,
+    },
+  };
+};
 
 const show = () =>
   render(
@@ -150,7 +186,10 @@ const show = () =>
     </MemoryRouter>,
   );
 
-const runButton = () => screen.getByRole("button", { name: "Run the race" });
+const runButton = () => screen.getByRole("button", { name: "Race from this browser" });
+/** The race controls' official button; the sample banner offers the same race until one runs. */
+const officialButton = () =>
+  screen.getAllByRole("button", { name: "Run official race" }).find((b) => !b.closest('[data-testid="sample-preview-banner"]'))!;
 
 beforeEach(() => {
   state.npub = patronNpub;
@@ -160,8 +199,8 @@ beforeEach(() => {
   vi.mocked(raceAll).mockClear();
   relayMock.one = null;
   vi.mocked(discoverPublicRelays).mockResolvedValue(directory());
-  vi.mocked(getRaceLeaderboard).mockClear().mockResolvedValue({ success: true, size: 5, window_days: 30, board: [] });
-  vi.mocked(submitRaceResults).mockReset();
+  vi.mocked(getRaceLeaderboard).mockClear().mockResolvedValue({ success: true, size: 5, window_days: 30, vantage: VANTAGE, board: [] });
+  vi.mocked(runOfficialRace).mockReset();
   localStorage.clear();
   gate.hold = null;
 });
@@ -373,40 +412,75 @@ describe("speedometer leaderboard", () => {
 
   it("says so when the last 30 days have no results yet", async () => {
     show();
-    expect(await screen.findByText("No results in the last 30 days yet — run a race")).toBeInTheDocument();
+    expect(await screen.findByText("No official races in the last 30 days yet — run one")).toBeInTheDocument();
+    expect(screen.getByTestId("board-vantage")).toHaveTextContent("Official races · AWS us-east-1 (Virginia)");
   });
 
-  it("submits only the race's round trips, then reloads the board with the new rank", async () => {
-    vi.mocked(submitRaceResults).mockResolvedValue({
-      success: true,
-      size: 5,
-      window_days: 30,
-      board: [entry(1, "wss://performant.tollbooth-dpyc.org", 180)],
-      ranked: { "wss://performant.tollbooth-dpyc.org": 1, "wss://relay.snort.social": null },
-    });
+  it("asks the MCP for the official race from the browser, replays it on the track, then reloads the board", async () => {
+    vi.mocked(runOfficialRace).mockResolvedValue(officialRace());
     show();
-    await waitFor(() => expect(runButton()).toBeEnabled());
-    fireEvent.click(runButton());
-    await waitFor(() => expect(submitRaceResults).toHaveBeenCalledTimes(1));
-    const results = vi.mocked(submitRaceResults).mock.calls[0][0];
-    expect(results.map((r) => r.relay_url)).toEqual([
-      "wss://performant.tollbooth-dpyc.org",
-      "wss://relay.snort.social",
-      "wss://offchain.pub",
-      "wss://relay.primal.net",
+    await waitFor(() => expect(officialButton()).toBeEnabled());
+    fireEvent.click(officialButton());
+    await waitFor(() => expect(runOfficialRace).toHaveBeenCalledTimes(1));
+    expect(vi.mocked(runOfficialRace).mock.calls[0]).toEqual([RIVALS, 5]);
+    expect(await screen.findByTestId("finish")).toBeInTheDocument();
+    // The browser races nothing itself.
+    expect(raceAll).not.toHaveBeenCalled();
+    const source = screen.getByTestId("race-source");
+    expect(source).toHaveAttribute("data-source", "official");
+    expect(source).toHaveTextContent("Official race · AWS us-east-1 (Virginia)");
+    expect(source).toHaveTextContent(/2026/);
+    expect(segmentsOf("performant.tollbooth-dpyc.org").map((s) => s.getAttribute("data-state"))).toEqual([
+      "warmup",
+      "delivered",
+      "delivered",
+      "delivered",
+      "delivered",
+      "delivered",
     ]);
-    expect(results[0]).toEqual({ relay_url: "wss://performant.tollbooth-dpyc.org", attempted: 5, deliver_ms: [180, 180, 180, 180, 180] });
+    expect(screen.getByTestId("readout-relay.primal.net")).toHaveTextContent("5/5 · 5.0 ms");
     expect(await screen.findByTestId("board-status")).toHaveTextContent("Recorded · PerformantRelay is #1");
     await waitFor(() => expect(getRaceLeaderboard).toHaveBeenCalledTimes(2));
   });
 
-  it("keeps the race when the leaderboard refuses the submission", async () => {
-    vi.mocked(submitRaceResults).mockRejectedValue(new Error("rate limited: at most 12 race submissions per hour per npub"));
+  it("races from this browser as your view, and records nothing", async () => {
     show();
     await waitFor(() => expect(runButton()).toBeEnabled());
     fireEvent.click(runButton());
-    expect(await screen.findByTestId("board-status")).toHaveTextContent("Not recorded: rate limited");
     expect(await screen.findByTestId("finish")).toBeInTheDocument();
+    expect(screen.getByTestId("race-source")).toHaveTextContent("Your view · this browser · not recorded");
+    expect(runOfficialRace).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("board-status")).toBeNull();
+    expect(getRaceLeaderboard).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the official race when the leaderboard refuses to record it", async () => {
+    vi.mocked(runOfficialRace).mockResolvedValue(
+      officialRace({ recorded: false, reason: "rate limited: at most 12 official races recorded per hour per npub", ranked: {}, board: null }),
+    );
+    show();
+    await waitFor(() => expect(officialButton()).toBeEnabled());
+    fireEvent.click(officialButton());
+    expect(await screen.findByTestId("board-status")).toHaveTextContent("Not recorded: rate limited");
+    expect(screen.getByTestId("finish")).toBeInTheDocument();
+  });
+
+  it("shows the MCP's refusal and leaves the track ready for another race", async () => {
+    vi.mocked(runOfficialRace).mockRejectedValue(new Error("run_race: Official races are limited to 6 per hour per npub"));
+    show();
+    await waitFor(() => expect(officialButton()).toBeEnabled());
+    fireEvent.click(officialButton());
+    expect(await screen.findByRole("alert")).toHaveTextContent("limited to 6 per hour");
+    expect(screen.queryByTestId("race-source")).toBeNull();
+    expect(officialButton()).toBeEnabled();
+  });
+
+  it("lets an unfunded patron run the official race, which the MCP signs and pays for", async () => {
+    vi.mocked(checkRelayStatus).mockResolvedValue(account({ funded: false, status: "not_funded", remaining_sats: 0 }));
+    show();
+    await screen.findByText(/isn't funded on PerformantRelay/);
+    expect(runButton()).toBeDisabled();
+    expect(officialButton()).toBeEnabled();
   });
 });
 
@@ -470,7 +544,7 @@ describe("speedometer single-pane cockpit", () => {
   it("never tells the visitor to open DevTools", async () => {
     show();
     expect(document.body.textContent).not.toMatch(/dev\s*tools/i);
-    expect(screen.getByText("Live browser WebSocket benchmark.")).toBeInTheDocument();
+    expect(screen.getByText("Official races from the MCP, or your own view from this browser.")).toBeInTheDocument();
     await waitFor(() => expect(runButton()).toBeEnabled());
     fireEvent.click(runButton());
     await screen.findByTestId("finish");
@@ -689,7 +763,7 @@ describe("speedometer sample preview", () => {
     const banner = screen.getByTestId("sample-preview-banner");
     expect(banner).toHaveTextContent("Sample preview");
     expect(banner).toHaveTextContent("These are example timings, not a measurement.");
-    expect(within(banner).getByRole("button", { name: "Run a live race" })).toBeInTheDocument();
+    expect(within(banner).getByRole("button", { name: "Run official race" })).toBeInTheDocument();
     const ghost = screen.getByTestId("sample-preview");
     expect(ghost).toHaveClass("sample-ghost");
     expect(ghost).toHaveAttribute("aria-hidden", "true");
@@ -909,9 +983,6 @@ describe("warm race on the Speedometer", () => {
     expect(screen.getByTestId("segments-performant.tollbooth-dpyc.org")).toHaveAttribute("data-total-ms", "310.0");
     expect(screen.getByTestId("readout-performant.tollbooth-dpyc.org")).toHaveTextContent("5/5 · 62 ms");
     expect(screen.getByTestId("legend-warmup")).toHaveAttribute("data-visible", "true");
-    await waitFor(() => expect(submitRaceResults).toHaveBeenCalled());
-    const results = vi.mocked(submitRaceResults).mock.calls[0][0] as { relay_url: string; deliver_ms: number[] }[];
-    expect(results.find((r) => r.relay_url.includes("performant"))?.deliver_ms).toEqual([62, 62, 62, 62, 62]);
   });
 
   it("marks a relay that could not get ready as not started, without missed-ping penalties", async () => {
@@ -941,10 +1012,6 @@ describe("warm race on the Speedometer", () => {
     expect(screen.getByTestId("gauge-offchain.pub")).toHaveTextContent("not started");
     // The relays that started still decide the race.
     expect(screen.getByTestId("finish")).toHaveTextContent("round-trip p50");
-    await waitFor(() => expect(submitRaceResults).toHaveBeenCalled());
-    const results = vi.mocked(submitRaceResults).mock.calls[0][0] as { relay_url: string }[];
-    expect(results.map((r) => r.relay_url)).not.toContain("wss://offchain.pub");
-    expect(results).toHaveLength(3);
   });
 });
 

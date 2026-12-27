@@ -1,6 +1,8 @@
 /**
  * A head-to-head race between relays, run from this browser over real
- * WebSockets. Every figure is a round trip:
+ * WebSockets: "Your view". It is never recorded; the leaderboard takes only
+ * the official race, which the MCP runs from its own host with the same rules
+ * (src/performantrelay_mcp/race.py). Every figure is a round trip:
  *
  *   connect   socket open
  *   read      REQ → EOSE on a fresh subscription
@@ -30,12 +32,13 @@
  */
 
 import type { EventTemplate, VerifiedEvent } from "nostr-tools";
-import type { RaceResult } from "./relay.ts";
 import { percentile } from "./stats.ts";
 
 export const PROBE_KIND = 24133;
 export const PUBLIC_RELAYS = ["wss://relay.snort.social", "wss://offchain.pub", "wss://relay.primal.net"] as const;
 export const DEFAULT_PINGS = 5;
+/** The ping counts a race offers, as the official race and the leaderboard accept them. */
+export const PING_COUNTS = [5, 10, 20] as const;
 export const TIMEOUT_MS = 5000;
 
 export interface Ping {
@@ -560,18 +563,4 @@ export function raceLeader(
   if (eligible.length === 0) return null;
   eligible.sort((a, b) => a.p50 - b.p50 || a.total - b.total);
   return eligible[0].url;
-}
-
-/**
- * What a finished race can put on the leaderboard: only relays that delivered
- * every attempted ping, each with the round trip of every ping so the relay
- * recomputes p50 itself rather than trusting one.
- */
-export function eligibleResults(runs: readonly RelayRun[], attempted: number): RaceResult[] {
-  return runs.flatMap((run) => {
-    if (run.notStarted) return [];
-    const ms = run.pings.map((p) => (typeof p.deliverMs === "number" && Number.isFinite(p.deliverMs) ? p.deliverMs : null));
-    if (run.pings.length !== attempted || ms.some((m) => m === null)) return [];
-    return [{ relay_url: run.url, attempted, deliver_ms: ms as number[] }];
-  });
 }

@@ -70,7 +70,7 @@ class FakeRelay:
     children: dict[str, str] = field(default_factory=dict)
     pending: dict[str, int] = field(default_factory=dict)
     calls: list[tuple[str, list[Any]]] = field(default_factory=list)
-    # The Speedometer leaderboard rows leaderboard_top/leaderboard_submit answer with (the Worker owns the rules).
+    # The Speedometer leaderboard rows leaderboard_top/leaderboard_record answer with (the Worker owns the rules).
     board: list[dict[str, Any]] = field(default_factory=list)
     leaderboard_error: str | None = None
     auth_events: list[dict[str, Any]] = field(default_factory=list)
@@ -169,16 +169,122 @@ class FakeRelay:
             }}
         if method == "leaderboard_top":
             return {"result": {"board": self.board}}
-        if method == "leaderboard_submit":
+        if method == "leaderboard_record":
             if self.leaderboard_error:
                 return {"error": self.leaderboard_error}
-            submitter, results = params
+            submitter, vantage, results = params
             ranked = {}
             for r in results:
                 row = {"relay_url": r["relay_url"], "p50_ms": sorted(r["deliver_ms"])[(len(r["deliver_ms"]) + 1) // 2 - 1],
-                       "pings": r["attempted"], "submitter_pubkey": submitter, "recorded_at": now}
+                       "pings": r["attempted"], "submitter_pubkey": submitter, "recorded_at": now, "vantage": vantage}
                 self.board = sorted([b for b in self.board if b["relay_url"] != row["relay_url"]] + [row], key=lambda b: b["p50_ms"])[:5]
                 ranked[row["relay_url"]] = next((i + 1 for i, b in enumerate(self.board) if b is row), None)
             self.board = [{**b, "rank": i + 1} for i, b in enumerate(self.board)]
             return {"result": {"board": self.board, "ranked": ranked}}
         return {"error": f"unsupported method: {method}"}
+
+
+class FakeNostrRelay:
+    """A NIP-01 relay in-process: REQ -> EOSE, EVENT -> OK and delivery to matching subscriptions.
+
+    Delays are in seconds. ``refuse`` answers OK false; ``drop`` accepts but never delivers;
+    ``no_eose`` never ends a subscription's stored events; ``down`` refuses connections.
+    """
+
+    def __init__(self, url: str, *, open_delay: float = 0.0, eose_delay: float = 0.0, ok_delay: float = 0.0,
+                 deliver_delay: float = 0.0, refuse: bool = False, drop: bool = False,
+                 no_eose: bool = False, down: bool = False) -> None:
+        self.url = url
+        self.open_delay, self.eose_delay, self.ok_delay, self.deliver_delay = open_delay, eose_delay, ok_delay, deliver_delay
+        self.refuse, self.drop, self.no_eose, self.down = refuse, drop, no_eose, down
+        self.subs: list[tuple[FakeSocket, str, dict[str, Any]]] = []
+        self.received: list[tuple[float, dict[str, Any]]] = []
+        self.eose_sent: list[float] = []
+        self.sockets: list[FakeSocket] = []
+
+    @staticmethod
+    def matches(event: dict[str, Any], flt: dict[str, Any]) -> bool:
+        if "kinds" in flt and event["kind"] not in flt["kinds"]:
+            return False
+        if "authors" in flt and event["pubkey"] not in flt["authors"]:
+            return False
+        if "since" in flt and event["created_at"] < flt["since"]:
+            return False
+        for key, values in flt.items():
+            if key.startswith("#") and not any(t[0] == key[1:] and t[1] in values for t in event["tags"]):
+                return False
+        return True
+
+    async def handle(self, sock: FakeSocket, msg: list[Any]) -> None:
+        import asyncio
+
+        if msg[0] == "REQ":
+            self.subs.append((sock, msg[1], msg[2]))
+            if not self.no_eose:
+                await asyncio.sleep(self.eose_delay)
+                self.eose_sent.append(asyncio.get_running_loop().time())
+                sock.push(["EOSE", msg[1]])
+        elif msg[0] == "CLOSE":
+            self.subs = [s for s in self.subs if s[1] != msg[1]]
+        elif msg[0] == "EVENT":
+            event = msg[1]
+            self.received.append((asyncio.get_running_loop().time(), event))
+            await asyncio.sleep(self.ok_delay)
+            sock.push(["OK", event["id"], not self.refuse, "blocked: no" if self.refuse else ""])
+            if self.refuse or self.drop:
+                return
+            await asyncio.sleep(self.deliver_delay)
+            for other, sub, flt in list(self.subs):
+                if self.matches(event, flt):
+                    other.push(["EVENT", sub, event])
+
+
+class FakeSocket:
+    def __init__(self, relay: FakeNostrRelay) -> None:
+        import asyncio
+
+        self.relay = relay
+        self.inbox: asyncio.Queue[str | None] = asyncio.Queue()
+        self.closed = False
+        self.sent: list[list[Any]] = []
+
+    def push(self, msg: list[Any]) -> None:
+        if not self.closed:
+            self.inbox.put_nowait(json.dumps(msg))
+
+    async def send(self, message: str) -> None:
+        import asyncio
+
+        if self.closed:
+            raise ConnectionError("closed")
+        msg = json.loads(message)
+        self.sent.append(msg)
+        asyncio.get_running_loop().create_task(self.relay.handle(self, msg))
+
+    async def recv(self) -> str:
+        frame = await self.inbox.get()
+        if frame is None:
+            raise ConnectionError("closed")
+        return frame
+
+    async def close(self) -> None:
+        self.closed = True
+        self.inbox.put_nowait(None)
+
+
+class FakeNetwork:
+    """A connector over FakeNostrRelays, by URL."""
+
+    def __init__(self, *relays: FakeNostrRelay) -> None:
+        self.relays = {r.url: r for r in relays}
+
+    async def connect(self, url: str, timeout: float) -> FakeSocket:
+        import asyncio
+
+        relay = self.relays[url]
+        await asyncio.sleep(relay.open_delay)
+        if relay.down:
+            raise ConnectionRefusedError(url)
+        sock = FakeSocket(relay)
+        relay.sockets.append(sock)
+        return sock

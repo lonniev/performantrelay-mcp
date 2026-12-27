@@ -1,11 +1,15 @@
-/** A live race from this browser: PerformantRelay against public relays. */
+/**
+ * The Speedometer: PerformantRelay against public relays. The official race
+ * runs on the MCP and feeds the leaderboard; a race from this browser is
+ * "Your view" and is never recorded.
+ */
 
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { Eye, Flag, Gauge, Lock, Trophy } from "lucide-react";
 import { generateSecretKey, type VerifiedEvent } from "nostr-tools";
 import { defaultSigner, npubToHex, secretKeySigner, type Signer } from "@tollbooth-dpyc/web";
-import { tourTarget, useSession, useTour } from "@tollbooth-dpyc/web/react";
+import { tourTarget, useSession, useTimezone, useTour } from "@tollbooth-dpyc/web/react";
 import FieldLabel from "../components/FieldLabel.tsx";
 import Leaderboard from "../components/Leaderboard.tsx";
 import LatencyBars, { type BarRow } from "../components/LatencyBars.tsx";
@@ -13,13 +17,15 @@ import NetworkStages from "../components/NetworkStages.tsx";
 import NostrWatchLink from "../components/NostrWatchLink.tsx";
 import RelayPicker from "../components/RelayPicker.tsx";
 import SpeedGauge from "../components/SpeedGauge.tsx";
+import { formatUnix } from "../lib/dates.ts";
+import { officialRun, replayOfficial } from "../lib/officialRace.ts";
 import { formatMs } from "../lib/stats.ts";
 import { loadPicks, PICK_COUNT, savePicks, type Picks } from "../lib/competitors.ts";
 import { listedOnNostrWatch } from "../lib/nostrWatch.ts";
-import { RELAY_URL, submitRaceResults, TRANCHES, type DiscoveredRelay } from "../lib/relay.ts";
+import { RELAY_URL, runOfficialRace, TRANCHES, type DiscoveredRelay, type OfficialRace } from "../lib/relay.ts";
 import {
   DEFAULT_PINGS,
-  eligibleResults,
+  PING_COUNTS,
   raceLeader,
   raceTrack,
   probeTemplate,
@@ -32,8 +38,6 @@ import {
 } from "../lib/speedometer.ts";
 import { usePublicRelays, useRaceLeaderboard, useRelayAccount } from "../lib/useRelay.ts";
 import { useT } from "../i18n/index.ts";
-
-const PING_CHOICES = [DEFAULT_PINGS, 10, 20] as const;
 
 const host = (url: string) => url.replace(/^wss?:\/\//, "");
 
@@ -101,6 +105,7 @@ const pingMs = (p: RelayRun["pings"][number]) => p.deliverMs ?? p.writeMs;
 export default function Speedometer() {
   const t = useT();
   useTour("speedometer");
+  const [, zone] = useTimezone();
   const session = useSession();
   const account = useRelayAccount(session.signedIn);
   const patronHex = patronHexOf(session.npub);
@@ -113,10 +118,14 @@ export default function Speedometer() {
     savePicks(next);
   };
   const rivals = picks.relays;
-  /** One line about the last leaderboard submission. */
+  /** One line about how the last official race went onto the leaderboard. */
   const [boardStatus, setBoardStatus] = useState<string | null>(null);
   const [pings, setPings] = useState<number>(DEFAULT_PINGS);
-  const [phase, setPhase] = useState<"idle" | "signing" | "preparing" | "racing" | "done">("idle");
+  /** "official" while the MCP is running the race; its replay then runs as "racing". */
+  const [phase, setPhase] = useState<"idle" | "official" | "signing" | "preparing" | "racing" | "done">("idle");
+  /** Whose race is on the track: the MCP's official race, or this browser's own view. */
+  const [source, setSource] = useState<"official" | "yours" | null>(null);
+  const [official, setOfficial] = useState<OfficialRace | null>(null);
   const [order, setOrder] = useState<string[]>([]);
   const [live, setLive] = useState<Record<string, LiveRelay>>({});
   const [total, setTotal] = useState<number>(DEFAULT_PINGS);
@@ -125,45 +134,66 @@ export default function Speedometer() {
   const [selectedRelayUrl, setSelectedRelayUrl] = useState<string | null>(null);
 
   const funded = account.data ? account.data.funded && account.data.status === "active" : true;
-  const busy = phase === "signing" || phase === "preparing" || phase === "racing";
+  const busy = phase === "official" || phase === "signing" || phase === "preparing" || phase === "racing";
   const picked = rivals.length === PICK_COUNT;
   const ready = patronHex !== null && funded && !busy && picked;
+  /** The MCP races only relays discovery lists, so a custom pick keeps the race to this browser. */
+  const listedPicks = rivals.every((u) => discovered.some((r) => r.url === u));
+  const officialReady = session.signedIn && !busy && picked && listedPicks;
   const relayCount = 1 + rivals.length;
 
-  /** Puts a finished race's 100%-delivered results on the leaderboard; a failure never spoils the race. */
-  const record = async (runs: RelayRun[], attempted: number) => {
-    const results = eligibleResults(runs, attempted);
-    if (results.length === 0) {
-      setBoardStatus(t("board.notEligible"));
-      return;
-    }
-    setBoardStatus(t("board.submitting"));
-    try {
-      const answer = await submitRaceResults(results);
-      const best = Object.entries(answer.ranked)
-        .flatMap(([url, rank]) => (rank === null ? [] : [{ url, rank }]))
-        .sort((a, b) => a.rank - b.rank)[0];
-      setBoardStatus(
-        best
-          ? t("board.submitted", { relay: best.url === RELAY_URL ? "PerformantRelay" : host(best.url), rank: best.rank })
-          : t("board.submittedUnranked"),
-      );
-      void leaderboard.refresh();
-    } catch (e) {
-      setBoardStatus(t("board.submitFailed", { error: e instanceof Error ? e.message : String(e) }));
-    }
-  };
-
-  const race = async () => {
-    if (!patronHex) return;
+  /** Clears the track for a new race from `from`; a new race also clears any manual lane pick. */
+  const startRace = (from: "official" | "yours") => {
     setError(null);
-    // A new race clears any manual pick, so the next finish shows the new winner again.
     setSelectedRelayUrl(null);
     setBoardStatus(null);
+    setSource(from);
+    setOfficial(null);
     const urls = [RELAY_URL, ...rivals];
     setOrder(urls);
     setTotal(pings);
     setLive(Object.fromEntries(urls.map((u) => [u, { run: emptyRun(u), stage: "waiting" as const }])));
+    return urls;
+  };
+
+  /** How the official race went onto the leaderboard, in one line. */
+  const recordedStatus = (out: OfficialRace): string => {
+    const board = out.leaderboard;
+    if (!board.recorded) return out.leader === null ? t("board.notEligible") : t("board.submitFailed", { error: board.reason ?? "" });
+    const best = Object.entries(board.ranked)
+      .flatMap(([url, rank]) => (rank === null ? [] : [{ url, rank }]))
+      .sort((a, b) => a.rank - b.rank)[0];
+    return best
+      ? t("board.submitted", { relay: best.url === RELAY_URL ? "PerformantRelay" : host(best.url), rank: best.rank })
+      : t("board.submittedUnranked");
+  };
+
+  /** The official race: the MCP runs it from its own host and records it; the track then replays it. */
+  const raceOfficial = async () => {
+    startRace("official");
+    setPhase("official");
+    try {
+      const out = await runOfficialRace(rivals, pings);
+      const runs = out.relays.map(officialRun);
+      setOfficial(out);
+      setOrder(runs.map((r) => r.url));
+      setTotal(out.pings);
+      setPhase("racing");
+      await replayOfficial(runs, (url, run, stage) => setLive((prev) => ({ ...prev, [url]: { run, stage } })));
+      setPhase("done");
+      setBoardStatus(recordedStatus(out));
+      void leaderboard.refresh();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+      setSource(null);
+      setPhase("idle");
+    }
+  };
+
+  /** Your view: the same warm race from this browser, never recorded. */
+  const race = async () => {
+    if (!patronHex) return;
+    const urls = startRace("yours");
     try {
       setPhase("signing");
       const { signer } = raceSigner();
@@ -177,20 +207,20 @@ export default function Speedometer() {
       // Warm race: every lane connects and subscribes first; the scored pings start together
       // only once every lane is ready or could not get ready.
       setPhase("preparing");
-      const runs = await raceAll(urls, events, warmup, undefined, (p) => {
+      await raceAll(urls, events, warmup, undefined, (p) => {
         if (p.stage === "warmup" || p.stage === "ping") setPhase("racing");
         setLive((prev) => ({ ...prev, [p.url]: { run: p.run, stage: p.stage } }));
       });
       setPhase("done");
       void account.refresh();
-      void record(runs, pings);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
+      setSource(null);
       setPhase("idle");
     }
   };
 
-  const racing = phase === "racing" || phase === "signing" || phase === "preparing";
+  const racing = phase === "racing" || phase === "official" || phase === "signing" || phase === "preparing";
   const finished = phase === "done";
   /** Before any live race (and again only if a race fails to start), show a ghosted sample of the finished cockpit. */
   const preview = phase === "idle";
@@ -299,7 +329,7 @@ export default function Speedometer() {
         <div className="cockpit-group">
           <FieldLabel label={t("speed.pings")} tip={t("speed.pingsTip")} />
           <div className="flex gap-1.5" role="radiogroup" aria-label={t("speed.pings")}>
-            {PING_CHOICES.map((n) => (
+            {PING_COUNTS.map((n) => (
               <button
                 key={n}
                 type="button"
@@ -316,14 +346,32 @@ export default function Speedometer() {
         </div>
 
         <div className="cockpit-run">
-          <button type="button" {...tourTarget("speedometer.run")} className="chip chip-sm chip-accent race-run" disabled={!ready} onClick={() => void race()}>
-            {phase === "signing" ? t("speed.signing", { count: pings }) : phase === "preparing" ? t("speed.preparing") : phase === "racing" ? t("speed.running") : t("speed.run")}
+          <button
+            type="button"
+            {...tourTarget("speedometer.official")}
+            className="chip chip-sm chip-accent race-run inline-flex items-center gap-1"
+            disabled={!officialReady}
+            title={t("speed.officialTip")}
+            onClick={() => void raceOfficial()}
+          >
+            <Trophy size={13} aria-hidden />
+            {phase === "official" ? t("speed.officialRunning") : t("speed.official")}
+          </button>
+          <button type="button" {...tourTarget("speedometer.run")} className="chip chip-sm race-run" disabled={!ready} onClick={() => void race()}>
+            {source !== "yours" || phase === "done"
+              ? t("speed.run")
+              : phase === "signing"
+                ? t("speed.signing", { count: pings })
+                : phase === "preparing"
+                  ? t("speed.preparing")
+                  : t("speed.running")}
           </button>
           <span className="text-xs text-[var(--tb-muted)]" data-testid="race-plan">
-            {picked ? t("speed.plan", { relays: relayCount, pings }) : t("speed.needThree", { count: PICK_COUNT })}
+            {!picked ? t("speed.needThree", { count: PICK_COUNT }) : listedPicks ? t("speed.plan", { relays: relayCount, pings }) : t("speed.officialListedOnly")}
           </span>
         </div>
         <Leaderboard
+          vantage={leaderboard.data?.vantage ?? null}
           board={leaderboard.data?.board ?? null}
           error={leaderboard.error}
           loading={leaderboard.loading}
@@ -364,14 +412,10 @@ export default function Speedometer() {
                   {t("speed.sampleBuy")}
                 </Link>
               </>
-            ) : ready ? (
-              <button type="button" className="chip chip-sm chip-accent" onClick={() => void race()}>
-                {t("speed.sampleRun")}
+            ) : officialReady ? (
+              <button type="button" className="chip chip-sm chip-accent" onClick={() => void raceOfficial()}>
+                {t("speed.official")}
               </button>
-            ) : !funded ? (
-              <Link to={`/usage?sats=${TRANCHES[0]}`} className="chip chip-sm chip-accent">
-                {t("speed.sampleBuy")}
-              </Link>
             ) : null}
           </span>
         </section>
@@ -384,6 +428,16 @@ export default function Speedometer() {
         inert={preview || undefined}
         aria-hidden={preview || undefined}
       >
+        {liveShown && source && (
+          <p className="race-source" data-testid="race-source" data-source={source} role="status">
+            {source === "official" ? <Trophy size={14} aria-hidden /> : <Eye size={14} aria-hidden />}
+            {source === "yours"
+              ? t("speed.sourceYours")
+              : official
+                ? t("speed.sourceOfficial", { vantage: official.vantage, when: formatUnix(Date.parse(official.started_at) / 1000, zone) })
+                : t("speed.officialRunning")}
+          </p>
+        )}
         <div className="cockpit-top">
         {shown && (
         <div className="cockpit-hero">

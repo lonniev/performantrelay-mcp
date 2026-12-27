@@ -23,6 +23,10 @@ class Settings(BaseSettings):
     relay_call_timeout_seconds: float = 8.0
     relay_call_attempts: int = 3
 
+    # Where official Speedometer races run from: this service's host. Shown with every
+    # leaderboard row, so set it when the service moves.
+    race_vantage: str = "AWS us-east-1 (Virginia)"
+
     model_config = {"env_prefix": "", "env_file": ".env"}
 
 

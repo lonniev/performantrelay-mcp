@@ -361,6 +361,31 @@ describe("speedometer leaderboard", () => {
     await waitFor(() => expect(getRaceLeaderboard).toHaveBeenCalledTimes(2));
   });
 
+  const boardOf = (n: number) =>
+    Array.from({ length: n }, (_, i) => entry(i + 1, i === 0 ? "wss://performant.tollbooth-dpyc.org" : "wss://relay" + i + ".example", 50 + i));
+
+  it.each([1, 4, 5])("heads the strip with the number of rows shown: Top %i", async (n) => {
+    vi.mocked(getRaceLeaderboard).mockResolvedValue({ success: true, size: 5, window_days: 30, board: boardOf(n) });
+    show();
+    expect(await screen.findAllByTestId("board-row")).toHaveLength(n);
+    expect(within(screen.getByTestId("leaderboard")).getByText("Top " + n + " · last 30 days")).toBeInTheDocument();
+  });
+
+  it("never shows or counts more than five rows", async () => {
+    vi.mocked(getRaceLeaderboard).mockResolvedValue({ success: true, size: 5, window_days: 30, board: boardOf(6) });
+    show();
+    expect(await screen.findAllByTestId("board-row")).toHaveLength(5);
+    expect(within(screen.getByTestId("leaderboard")).getByText("Top 5 · last 30 days")).toBeInTheDocument();
+  });
+
+  it("heads an empty leaderboard without a count", async () => {
+    show();
+    expect(await screen.findByTestId("board-empty")).toBeInTheDocument();
+    const board = within(screen.getByTestId("leaderboard"));
+    expect(board.getByText("Leaderboard · last 30 days")).toBeInTheDocument();
+    expect(board.queryByText(/Top \d/)).toBeNull();
+  });
+
   it("keeps the race when the leaderboard refuses to record it", async () => {
     vi.mocked(runRace).mockImplementation(async (relays, pings) => {
       const out = await mcpRace(relays, pings);

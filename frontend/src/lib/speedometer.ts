@@ -309,11 +309,15 @@ export function summarize(run: RelayRun): RelaySummary {
   };
 }
 
-/** The relay with the lowest write p50 among those that delivered every ping. */
+/**
+ * The relay with the lowest full round-trip p50 (publish -> subscriber delivery)
+ * among those that delivered every ping. A relay with no deliveries
+ * (deliverP50 null) can never lead, however fast its writes were.
+ */
 export function leader(summaries: readonly RelaySummary[]): string | null {
-  const clean = summaries.filter((s) => s.successPct === 100 && s.writeP50 !== null);
+  const clean = summaries.filter((s) => s.successPct === 100 && s.deliverP50 !== null);
   if (clean.length === 0) return null;
-  return clean.reduce((a, b) => ((b.writeP50 as number) < (a.writeP50 as number) ? b : a)).url;
+  return clean.reduce((a, b) => ((b.deliverP50 as number) < (a.deliverP50 as number) ? b : a)).url;
 }
 
 export function isRelayUrl(value: string): boolean {

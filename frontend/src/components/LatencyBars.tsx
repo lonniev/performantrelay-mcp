@@ -7,6 +7,8 @@ export interface BarRow {
   p50: number | null;
   p95?: number | null;
   lead: boolean;
+  /** The relay the visitor is inspecting; its row is highlighted. */
+  selected?: boolean;
 }
 
 export default function LatencyBars({ title, rows }: { title: string; rows: readonly BarRow[] }) {
@@ -15,7 +17,11 @@ export default function LatencyBars({ title, rows }: { title: string; rows: read
     <figure className="grid gap-2">
       <figcaption className="text-sm font-medium">{title}</figcaption>
       {rows.map((r) => (
-        <div key={r.url} className="bar-row">
+        <div
+          key={r.url}
+          className={r.selected ? "bar-row bar-row-selected" : "bar-row"}
+          data-selected={r.selected ? "true" : undefined}
+        >
           <span className="truncate font-mono text-xs" title={r.url}>
             {r.url.replace(/^wss?:\/\//, "")}
           </span>

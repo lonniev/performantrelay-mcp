@@ -209,16 +209,34 @@ describe("summaries", () => {
     expect(s.successPct).toBe(75);
   });
 
-  it("names the fastest relay that delivered everything", () => {
-    const base = { connectMs: 1, readMs: 1, writeP95: 1, deliverP50: 1, deliverP95: 1 };
+  it("names the fastest full round trip among relays that delivered everything", () => {
+    const base = { connectMs: 1, readMs: 1, writeP95: 1, deliverP95: 1 };
     expect(
       leader([
-        { ...base, url: "wss://a", writeP50: 9, successPct: 100 },
-        { ...base, url: "wss://b", writeP50: 3, successPct: 80 },
-        { ...base, url: "wss://c", writeP50: 5, successPct: 100 },
+        { ...base, url: "wss://a", writeP50: 9, deliverP50: 30, successPct: 100 },
+        { ...base, url: "wss://b", writeP50: 3, deliverP50: 10, successPct: 80 },
+        { ...base, url: "wss://c", writeP50: 5, deliverP50: 20, successPct: 100 },
       ]),
     ).toBe("wss://c");
     expect(leader([])).toBeNull();
+  });
+
+  it("scores the leader by round-trip delivery, not by write, and never a relay with no deliveries", () => {
+    const base = { connectMs: 1, readMs: 1, writeP95: 1, deliverP95: 1 };
+    // A writes faster but its round trip is slower: B wins.
+    expect(
+      leader([
+        { ...base, url: "wss://a", writeP50: 3, deliverP50: 40, successPct: 100 },
+        { ...base, url: "wss://b", writeP50: 8, deliverP50: 25, successPct: 100 },
+      ]),
+    ).toBe("wss://b");
+    expect(
+      leader([
+        { ...base, url: "wss://a", writeP50: 3, deliverP50: null, successPct: 100 },
+        { ...base, url: "wss://b", writeP50: 8, deliverP50: 25, successPct: 100 },
+      ]),
+    ).toBe("wss://b");
+    expect(leader([{ ...base, url: "wss://a", writeP50: 3, deliverP50: null, successPct: 0 }])).toBeNull();
   });
 
   it("accepts only ws and wss relay URLs", () => {

@@ -2,12 +2,14 @@
 
 import { useState } from "react";
 import { Link } from "react-router-dom";
-import { Gauge, Lock, Trophy } from "lucide-react";
+import { Flag, Gauge, Lock, Trophy } from "lucide-react";
 import { generateSecretKey, type VerifiedEvent } from "nostr-tools";
 import { defaultSigner, npubToHex, secretKeySigner, type Signer } from "@tollbooth-dpyc/web";
 import { useSession } from "@tollbooth-dpyc/web/react";
 import FieldLabel from "../components/FieldLabel.tsx";
 import LatencyBars, { type BarRow } from "../components/LatencyBars.tsx";
+import SpeedGauge from "../components/SpeedGauge.tsx";
+import { formatMs } from "../lib/stats.ts";
 import { RELAY_URL, TRANCHES } from "../lib/relay.ts";
 import {
   DEFAULT_PINGS,
@@ -17,6 +19,7 @@ import {
   PUBLIC_RELAYS,
   raceRelay,
   summarize,
+  type RaceStage,
   type RelayRun,
   type RelaySummary,
 } from "../lib/speedometer.ts";
@@ -49,6 +52,16 @@ export function raceSigner(local: Signer | null = defaultSigner()): { signer: Si
   return { signer: secretKeySigner(generateSecretKey()), throwaway: true };
 }
 
+interface LiveRelay {
+  run: RelayRun;
+  stage: RaceStage | "waiting";
+}
+
+const emptyRun = (url: string): RelayRun => ({ url, connectMs: null, readMs: null, pings: [], error: null });
+
+/** The latency a ping is judged by on the dial: delivery when it arrived, else the write. */
+const pingMs = (p: RelayRun["pings"][number]) => p.deliverMs ?? p.writeMs;
+
 export default function Speedometer() {
   const t = useT();
   const session = useSession();
@@ -57,12 +70,15 @@ export default function Speedometer() {
   const [rivals, setRivals] = useState<string[]>([...PUBLIC_RELAYS]);
   const [custom, setCustom] = useState("");
   const [pings, setPings] = useState<number>(DEFAULT_PINGS);
-  const [phase, setPhase] = useState<"idle" | "signing" | "racing">("idle");
-  const [runs, setRuns] = useState<RelayRun[]>([]);
+  const [phase, setPhase] = useState<"idle" | "signing" | "racing" | "done">("idle");
+  const [order, setOrder] = useState<string[]>([]);
+  const [live, setLive] = useState<Record<string, LiveRelay>>({});
+  const [total, setTotal] = useState<number>(DEFAULT_PINGS);
   const [error, setError] = useState<string | null>(null);
 
   const funded = account.data ? account.data.funded && account.data.status === "active" : true;
-  const ready = patronHex !== null && funded && phase === "idle";
+  const busy = phase === "signing" || phase === "racing";
+  const ready = patronHex !== null && funded && !busy;
   const relayCount = 1 + rivals.length;
   const toggle = (url: string) => setRivals((r) => (r.includes(url) ? r.filter((x) => x !== url) : [...r, url]));
   const addCustom = () => {
@@ -74,7 +90,10 @@ export default function Speedometer() {
   const race = async () => {
     if (!patronHex) return;
     setError(null);
-    setRuns([]);
+    const urls = [RELAY_URL, ...rivals];
+    setOrder(urls);
+    setTotal(pings);
+    setLive(Object.fromEntries(urls.map((u) => [u, { run: emptyRun(u), stage: "waiting" as const }])));
     try {
       setPhase("signing");
       const { signer } = raceSigner();
@@ -84,20 +103,60 @@ export default function Speedometer() {
         events.push(await signer.signEvent(probeTemplate(author, n, undefined, patronHex)));
       }
       setPhase("racing");
-      setRuns(await Promise.all([RELAY_URL, ...rivals].map((url) => raceRelay(url, events))));
+      await Promise.all(
+        urls.map((url) =>
+          raceRelay(url, events, undefined, (p) =>
+            setLive((prev) => ({ ...prev, [p.url]: { run: p.run, stage: p.stage } })),
+          ),
+        ),
+      );
+      setPhase("done");
       void account.refresh();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
-    } finally {
       setPhase("idle");
     }
   };
 
+  const racing = phase === "racing" || phase === "signing";
+  const finished = phase === "done";
+  const shown = order.length > 0 && phase !== "idle";
+  const runs = order.map((u) => live[u]?.run ?? emptyRun(u));
   const summaries = runs.map(summarize);
+  // While racing, the leader is whoever leads on write p50 so far among relays that have delivered everything so far.
   const lead = leader(summaries);
   const bars = (p50: (s: RelaySummary) => number | null, p95?: (s: RelaySummary) => number | null): BarRow[] =>
     summaries.map((s) => ({ url: s.url, p50: p50(s), p95: p95?.(s), lead: s.url === lead }));
   const competition = [...new Set([...PUBLIC_RELAYS, ...rivals])].filter((url) => url !== RELAY_URL);
+  const subjectUrls = order.filter((u) => u === RELAY_URL);
+  const rivalUrls = order.filter((u) => u !== RELAY_URL);
+
+  const gauge = (url: string) => {
+    const entry = live[url] ?? { run: emptyRun(url), stage: "waiting" as const };
+    const { run, stage } = entry;
+    const s = summarize(run);
+    const last = run.pings.at(-1);
+    const valueMs =
+      stage === "done"
+        ? (s.deliverP50 ?? s.writeP50)
+        : last
+          ? pingMs(last)
+          : null;
+    return (
+      <SpeedGauge
+        key={url}
+        url={url}
+        subject={url === RELAY_URL}
+        stage={stage}
+        pings={run.pings}
+        total={total}
+        valueMs={valueMs}
+        deliveredPct={run.pings.length ? s.successPct : null}
+        error={stage === "done" ? run.error : null}
+        leader={url === lead}
+      />
+    );
+  };
 
   return (
     <div className="page grid gap-4">
@@ -146,6 +205,7 @@ export default function Speedometer() {
                 aria-pressed={rivals.includes(url)}
                 className={rivals.includes(url) ? "chip chip-on" : "chip"}
                 onClick={() => toggle(url)}
+                disabled={busy}
               >
                 {host(url)}
               </button>
@@ -163,7 +223,7 @@ export default function Speedometer() {
                 onChange={(e) => setCustom(e.target.value)}
                 onKeyDown={(e) => e.key === "Enter" && addCustom()}
               />
-              <button type="button" className="chip" disabled={!isRelayUrl(custom)} onClick={addCustom}>
+              <button type="button" className="chip" disabled={!isRelayUrl(custom) || busy} onClick={addCustom}>
                 {t("speed.add")}
               </button>
             </div>
@@ -181,6 +241,7 @@ export default function Speedometer() {
                 aria-checked={pings === n}
                 className={pings === n ? "chip chip-on" : "chip"}
                 onClick={() => setPings(n)}
+                disabled={busy}
               >
                 {n}
               </button>
@@ -199,26 +260,30 @@ export default function Speedometer() {
         {error && <p className="text-sm text-[var(--tb-danger)]" role="alert">{error}</p>}
       </section>
 
-      {summaries.length > 0 && (
-        <section className="card grid gap-5 p-5">
+      {shown && (
+        <section className="card grid gap-5 p-5" data-testid="live-race" data-phase={phase}>
+          <div className="grid gap-3" data-testid="gauges-subject">
+            <h2 className="text-sm font-medium text-[var(--tb-accent)]">{t("speed.subject")}</h2>
+            <div className="grid gap-3 sm:max-w-xs">{subjectUrls.map(gauge)}</div>
+          </div>
+          {rivalUrls.length > 0 && (
+            <div className="grid gap-3" data-testid="gauges-competition">
+              <h2 className="text-sm font-medium text-[var(--tb-muted)]">{t("speed.competition")}</h2>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">{rivalUrls.map(gauge)}</div>
+            </div>
+          )}
+          <RaceTrack order={order} live={live} total={total} lead={lead} racing={racing} />
+          {finished && <Finish summaries={summaries} lead={lead} />}
+        </section>
+      )}
+
+      {finished && (
+        <section className="card grid gap-5 p-5" data-testid="results">
           <div className="grid gap-5 lg:grid-cols-2">
             <LatencyBars title={`${t("speed.write")} · p50 / p95`} rows={bars((s) => s.writeP50, (s) => s.writeP95)} />
             <LatencyBars title={`${t("speed.deliver")} · p50 / p95`} rows={bars((s) => s.deliverP50, (s) => s.deliverP95)} />
             <LatencyBars title={t("speed.read")} rows={bars((s) => s.readMs)} />
             <LatencyBars title={t("speed.connect")} rows={bars((s) => s.connectMs)} />
-          </div>
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-            {summaries.map((s) => (
-              <div key={s.url} className="stat-tile">
-                <span className="flex items-center gap-1 truncate font-mono text-xs" title={s.url}>
-                  {s.url === lead && <Trophy size={12} aria-label={t("speed.fastest")} className="text-[var(--tb-accent)]" />}
-                  {host(s.url)}
-                </span>
-                {s.url === RELAY_URL && <span className="text-xs text-[var(--tb-accent)]">{t("speed.subject")}</span>}
-                <span className="stat-value">{s.successPct}%</span>
-                <span className="text-xs text-[var(--tb-muted)]">{t("speed.success")}</span>
-              </div>
-            ))}
           </div>
           {runs.filter((r) => r.error).map((r) => (
             <p key={r.url} className="text-sm text-[var(--tb-danger)]">
@@ -229,6 +294,90 @@ export default function Speedometer() {
         </section>
       )}
     </div>
+  );
+}
+
+/** Horizontal lanes that advance lap by lap, with the live leader marked. */
+function RaceTrack({
+  order,
+  live,
+  total,
+  lead,
+  racing,
+}: {
+  order: readonly string[];
+  live: Record<string, LiveRelay>;
+  total: number;
+  lead: string | null;
+  racing: boolean;
+}) {
+  const t = useT();
+  return (
+    <div className="grid gap-2" data-testid="race-track">
+      <h2 className="flex items-center gap-2 text-sm font-medium">
+        <Flag size={14} aria-hidden />
+        {racing ? t("speed.trackLive") : t("speed.track")}
+      </h2>
+      {order.map((url) => {
+        const run = live[url]?.run ?? emptyRun(url);
+        const s = summarize(run);
+        const share = total ? run.pings.length / total : 0;
+        const subject = url === RELAY_URL;
+        return (
+          <div key={url} className="race-lane" data-testid={`lane-${host(url)}`}>
+            <span className="flex min-w-0 items-center gap-1 truncate font-mono text-xs" title={url}>
+              {url === lead && <Trophy size={12} aria-label={t("speed.leader")} className="shrink-0 text-[var(--tb-accent)]" />}
+              {subject ? "PerformantRelay" : host(url)}
+            </span>
+            <span className="race-road" aria-hidden>
+              <span
+                className={subject ? "race-car race-car-subject" : "race-car"}
+                style={{ width: `${Math.max(share * 100, 0)}%` }}
+              />
+              <span className="race-finish" />
+            </span>
+            <span className="text-right text-xs tabular-nums">
+              {run.pings.length}/{total} · {formatMs(s.writeP50)}
+            </span>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+/** A factual finish line: who led on write p50, and by how much over the next relay. */
+function Finish({ summaries, lead }: { summaries: readonly RelaySummary[]; lead: string | null }) {
+  const t = useT();
+  if (!lead) {
+    return (
+      <p className="finish-callout" data-testid="finish">
+        {t("speed.noCleanWinner")}
+      </p>
+    );
+  }
+  const winner = summaries.find((s) => s.url === lead)!;
+  const others = summaries
+    .filter((s) => s.url !== lead && s.writeP50 !== null && s.successPct === 100)
+    .sort((a, b) => (a.writeP50 as number) - (b.writeP50 as number));
+  const next = others[0];
+  const name = (url: string) => (url === RELAY_URL ? "PerformantRelay" : host(url));
+  const text = next
+    ? t("speed.wonBy", {
+        winner: name(lead),
+        ms: formatMs((next.writeP50 as number) - (winner.writeP50 as number)),
+        runner: name(next.url),
+      })
+    : t("speed.wonAlone", { winner: name(lead), ms: formatMs(winner.writeP50) });
+  const delivered = summaries.every((s) => s.successPct === 100);
+  return (
+    <p className="finish-callout" data-testid="finish">
+      <Trophy size={16} aria-hidden className="shrink-0 text-[var(--tb-accent)]" />
+      <span>
+        {text}
+        {delivered && <span className="text-[var(--tb-muted)]"> · {t("speed.allDelivered")}</span>}
+      </span>
+    </p>
   );
 }
 

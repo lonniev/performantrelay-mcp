@@ -52,23 +52,18 @@ function Nav() {
   const t = useT();
   const { session } = useAppShell();
   const { pathname } = useLocation();
-  const items = session.signedIn
-    ? [
-        { href: "/", label: t("nav.overview"), icon: <Home size={16} aria-hidden />, end: true },
-        { href: "/use-cases", label: t("nav.useCases"), icon: <Lightbulb size={16} aria-hidden /> },
-        { href: "/usage", label: t("nav.usageTutorial"), icon: <Zap size={16} aria-hidden /> },
-        { href: "/keys", label: t("nav.keys"), icon: <KeyRound size={16} aria-hidden /> },
-        { href: "/speedometer", label: t("nav.speedometer"), icon: <Gauge size={16} aria-hidden /> },
-        { href: "/sla", label: t("nav.sla"), icon: <Activity size={16} aria-hidden /> },
-        { href: "/wallet", label: t("nav.wallet"), icon: <Coins size={16} aria-hidden /> },
-      ]
-    : [
-        { href: "/", label: t("nav.overview"), icon: <Home size={16} aria-hidden />, end: true },
-        { href: "/use-cases", label: t("nav.useCases"), icon: <Lightbulb size={16} aria-hidden /> },
-        { href: "/usage", label: t("nav.usageTutorial"), icon: <Zap size={16} aria-hidden /> },
-        { href: "/speedometer", label: t("nav.speedometer"), icon: <Gauge size={16} aria-hidden /> },
-        { href: "/sla", label: t("nav.sla"), icon: <Activity size={16} aria-hidden /> },
-      ];
+  // Main tabs, the same five for visitors and patrons. Keys and Credits sit on the right, next to the avatar.
+  const items = [
+    { href: "/", label: t("nav.overview"), icon: <Home size={16} aria-hidden />, end: true },
+    { href: "/use-cases", label: t("nav.useCases"), icon: <Lightbulb size={16} aria-hidden /> },
+    { href: "/usage", label: t("nav.usageTutorial"), icon: <Zap size={16} aria-hidden /> },
+    { href: "/speedometer", label: t("nav.speedometer"), icon: <Gauge size={16} aria-hidden /> },
+    { href: "/sla", label: t("nav.sla"), icon: <Activity size={16} aria-hidden /> },
+  ];
+  const accountLinks = [
+    { href: "/keys", label: t("nav.keys"), icon: <KeyRound size={16} aria-hidden /> },
+    { href: "/wallet", label: t("nav.wallet"), icon: <Coins size={16} aria-hidden /> },
+  ];
   return (
     <header className="border-b border-[var(--tb-line)] bg-[var(--tb-surface)] px-3 py-2 sm:px-4">
       <SiteNav
@@ -84,7 +79,24 @@ function Nav() {
         )}
         collapse="(max-width: 767px)"
         trailing={
-          session.signedIn ? undefined : (
+          session.signedIn ? (
+            <nav aria-label={t("nav.accountPages")} className="account-links" data-testid="account-links">
+              {accountLinks.map((item) => {
+                const on = matchesPath(pathname, item.href);
+                return (
+                  <Link
+                    key={item.href}
+                    to={item.href}
+                    aria-current={on ? "page" : undefined}
+                    className={on ? "chip chip-on" : "chip"}
+                  >
+                    {item.icon}
+                    <span>{item.label}</span>
+                  </Link>
+                );
+              })}
+            </nav>
+          ) : (
             <Link to="/signin" className="chip chip-accent">
               {t("nav.signIn")}
             </Link>

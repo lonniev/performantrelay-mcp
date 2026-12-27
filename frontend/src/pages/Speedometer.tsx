@@ -66,8 +66,8 @@ const emptyRun = (url: string): RelayRun => ({ url, connectMs: null, readMs: nul
  */
 const SAMPLE_TIMINGS: Record<string, { connect: number; read: number; write: number; deliver: number }> = {
   [RELAY_URL]: { connect: 46, read: 38, write: 104, deliver: 162 },
-  "wss://relay.damus.io": { connect: 188, read: 121, write: 176, deliver: 298 },
-  "wss://nos.lol": { connect: 236, read: 149, write: 193, deliver: 341 },
+  "wss://relay.snort.social": { connect: 188, read: 121, write: 176, deliver: 298 },
+  "wss://offchain.pub": { connect: 236, read: 149, write: 193, deliver: 341 },
   "wss://relay.primal.net": { connect: 164, read: 112, write: 158, deliver: 271 },
 };
 const SAMPLE_JITTER = [-9, 5, 0, 7, -3, 11, -6, 2, 8, -4, 3, -7, 6, -1, 10, -5, 4, -8, 1, 9];

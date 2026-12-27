@@ -1351,3 +1351,26 @@ button.race-run:disabled {
     display: flex;
   }
 }
+
+/* Keys and Credits, right-aligned beside the Profile avatar. */
+.account-links {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 0.375rem;
+}
+@media (max-width: 479px) {
+  /* Phones: icon-only pills so the brand, menu button and avatar still fit on one row. */
+  .account-links .chip {
+    position: relative;
+    padding-inline: 0.625rem;
+  }
+  .account-links .chip > span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+  }
+}

@@ -29,7 +29,7 @@ import type { EventTemplate, VerifiedEvent } from "nostr-tools";
 import { percentile } from "./stats.ts";
 
 export const PROBE_KIND = 24133;
-export const PUBLIC_RELAYS = ["wss://relay.damus.io", "wss://nos.lol", "wss://relay.primal.net"] as const;
+export const PUBLIC_RELAYS = ["wss://relay.snort.social", "wss://offchain.pub", "wss://relay.primal.net"] as const;
 export const DEFAULT_PINGS = 5;
 export const TIMEOUT_MS = 5000;
 

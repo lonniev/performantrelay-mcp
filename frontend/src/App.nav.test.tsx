@@ -32,7 +32,7 @@ vi.stubGlobal("__BUILD_TIME__", "now");
 await registerPerformantRelay();
 
 describe("navigation", () => {
-  it("shows visitors Overview, Use Cases, Usage & Tutorial, Speedometer and SLA, in that order", async () => {
+  it("shows visitors Overview, Use Cases, Get Started, Speedometer and SLA, in that order", async () => {
     session.signedIn = false;
     const { default: App } = await import("./App.tsx");
     render(<App />);
@@ -44,13 +44,14 @@ describe("navigation", () => {
       "/speedometer",
       "/sla",
     ]);
-    expect(within(nav).getByRole("link", { name: "Usage & Tutorial" })).toHaveAttribute("href", "/usage");
+    expect(within(nav).getByRole("link", { name: "Get Started" })).toHaveAttribute("href", "/usage");
+    expect(screen.queryByTestId("account-links")).toBeNull();
     expect(screen.getByRole("link", { name: "Sign in" })).toHaveAttribute("href", "/signin");
     expect(screen.getByRole("link", { name: "Try it for 100 sats" })).toHaveAttribute("href", "/signin");
     expect(screen.queryByTitle("Your Tollbooth Credits wallet: sats you can turn into relay usage")).toBeNull();
   });
 
-  it("gives patrons the seven tabs in order, no balance chips in the header, and the account menu", async () => {
+  it("gives patrons the five main tabs in order, Keys and Credits beside the avatar, no balance chips in the header, and the account menu", async () => {
     session.signedIn = true;
     session.npub = "npub1test";
     vi.resetModules();
@@ -62,12 +63,22 @@ describe("navigation", () => {
       "/",
       "/use-cases",
       "/usage",
-      "/keys",
       "/speedometer",
       "/sla",
-      "/wallet",
     ]);
-    expect(within(nav).getByRole("link", { name: "Usage & Tutorial" })).toBeInTheDocument();
+    expect(within(nav).getByRole("link", { name: "Get Started" })).toBeInTheDocument();
+    expect(within(nav).queryByRole("link", { name: "Keys" })).toBeNull();
+    expect(within(nav).queryByRole("link", { name: "Credits" })).toBeNull();
+    const accountLinks = screen.getByTestId("account-links");
+    expect(accountLinks).toHaveAccessibleName("Account pages");
+    expect(within(accountLinks).getAllByRole("link").map((a) => [a.textContent, a.getAttribute("href")])).toEqual([
+      ["Keys", "/keys"],
+      ["Credits", "/wallet"],
+    ]);
+    // Right-aligned: the account links come before the avatar in the header's right slot.
+    const avatar = screen.getByRole("button", { name: "Account" });
+    expect(accountLinks.compareDocumentPosition(avatar) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(accountLinks.parentElement).toBe(avatar.parentElement!.parentElement);
     expect(within(nav).queryByRole("link", { name: "Tutorial" })).toBeNull();
     const header = document.querySelector("header")!;
     expect(screen.queryByTitle("Your Tollbooth Credits wallet: sats you can turn into relay usage")).toBeNull();

@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { npubCard, type NpubCard } from "@tollbooth-dpyc/web";
 import { AccountPage, Avatar, LanguageChooser, NostrProfilePanel, useAppShell, useSession, useTour } from "@tollbooth-dpyc/web/react";
+import ProfileBalances from "../components/ProfileBalances.tsx";
 import TutorialSwitch from "../components/TutorialSwitch.tsx";
 import { useT } from "../i18n/index.ts";
 
@@ -49,6 +50,7 @@ export default function Profile() {
                   <LanguageChooser classNames={{ root: "flex flex-wrap gap-2", chip: "chip", active: "chip chip-on" }} />
                 </div>
               </section>
+              <ProfileBalances />
               <TutorialSwitch />
             </>
           ),

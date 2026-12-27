@@ -466,6 +466,16 @@ export const en = {
   "tour.guide.steps.says": "Follow these steps from sign-in to benchmarking the relay.",
   "tour.guide.tutorial.title": "Live tutorial",
   "tour.guide.tutorial.says": "Each page offers a short guided tour of its controls; manage it from your Profile.",
+  "nav.usageTutorial": "Usage & Tutorial",
+  "hub.tabs": "Usage and Tutorial",
+  "hub.signInSays": "Sign in with your npub to see your relay event budget and buy a usage tranche. New here? The Tutorial tab walks you through it.",
+  "profile.balances": "Your balances",
+  "profile.relayBudgetLink": "See usage and buy a tranche",
+  "profile.creditsLink": "Open Credits",
+  "speed.sampleBadge": "Sample preview",
+  "speed.sampleSays": "These are example timings, not a measurement. Run a live race to see real round-trip times from your own browser.",
+  "speed.sampleRun": "Run a live race",
+  "speed.sampleBuy": "Buy a 100-sat starter tranche",
 } as const;
 
 /** A key as written in the catalog, plural suffix and all. */

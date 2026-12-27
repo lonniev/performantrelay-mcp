@@ -1,17 +1,14 @@
 import { lazy, Suspense, useMemo, type ReactNode } from "react";
 import { BrowserRouter, Link, Navigate, Route, Routes, useLocation } from "react-router-dom";
-import { Activity, BookOpen, Coins, Gauge, Home, KeyRound, Lightbulb, Zap } from "lucide-react";
+import { Activity, Coins, Gauge, Home, KeyRound, Lightbulb, Zap } from "lucide-react";
 import { AppShell, SiteNav, TourProvider, matchesPath, useAppShell, useDebugLog, type SiteNavClassNames } from "@tollbooth-dpyc/web/react";
-import BalanceChip from "./components/BalanceChip.tsx";
-import RelayBudgetChip from "./components/RelayBudgetChip.tsx";
 import { tours } from "./lib/tours.ts";
 import Overview from "./pages/Overview.tsx";
 import SignIn from "./pages/SignIn.tsx";
-import Guide from "./pages/Guide.tsx";
 import Sla from "./pages/Sla.tsx";
 import { useT } from "./i18n/index.ts";
 
-const Usage = lazy(() => import("./pages/Usage.tsx"));
+const UsageHub = lazy(() => import("./pages/UsageHub.tsx"));
 const Keys = lazy(() => import("./pages/Keys.tsx"));
 const Speedometer = lazy(() => import("./pages/Speedometer.tsx"));
 const WalletPage = lazy(() => import("./pages/Wallet.tsx"));
@@ -58,25 +55,28 @@ function Nav() {
   const items = session.signedIn
     ? [
         { href: "/", label: t("nav.overview"), icon: <Home size={16} aria-hidden />, end: true },
-        { href: "/usage", label: t("nav.usage"), icon: <Zap size={16} aria-hidden /> },
+        { href: "/use-cases", label: t("nav.useCases"), icon: <Lightbulb size={16} aria-hidden /> },
+        { href: "/usage", label: t("nav.usageTutorial"), icon: <Zap size={16} aria-hidden /> },
         { href: "/keys", label: t("nav.keys"), icon: <KeyRound size={16} aria-hidden /> },
         { href: "/speedometer", label: t("nav.speedometer"), icon: <Gauge size={16} aria-hidden /> },
         { href: "/sla", label: t("nav.sla"), icon: <Activity size={16} aria-hidden /> },
-        { href: "/use-cases", label: t("nav.useCases"), icon: <Lightbulb size={16} aria-hidden /> },
-        { href: "/guide", label: t("nav.guide"), icon: <BookOpen size={16} aria-hidden /> },
         { href: "/wallet", label: t("nav.wallet"), icon: <Coins size={16} aria-hidden /> },
       ]
     : [
-        { href: "/sla", label: t("nav.sla"), icon: <Activity size={16} aria-hidden /> },
-        { href: "/guide", label: t("nav.guide") },
+        { href: "/", label: t("nav.overview"), icon: <Home size={16} aria-hidden />, end: true },
         { href: "/use-cases", label: t("nav.useCases"), icon: <Lightbulb size={16} aria-hidden /> },
+        { href: "/usage", label: t("nav.usageTutorial"), icon: <Zap size={16} aria-hidden /> },
+        { href: "/speedometer", label: t("nav.speedometer"), icon: <Gauge size={16} aria-hidden /> },
+        { href: "/sla", label: t("nav.sla"), icon: <Activity size={16} aria-hidden /> },
       ];
   return (
     <header className="border-b border-[var(--tb-line)] bg-[var(--tb-surface)] px-3 py-2 sm:px-4">
       <SiteNav
         brand={<Brand />}
         items={items}
-        isActive={(href, item) => matchesPath(pathname, href, item.end)}
+        isActive={(href, item) =>
+          matchesPath(pathname, href, item.end) || (href === "/usage" && matchesPath(pathname, "/guide"))
+        }
         renderLink={({ href, children, ...rest }) => (
           <Link to={href} {...rest}>
             {children}
@@ -84,12 +84,7 @@ function Nav() {
         )}
         collapse="(max-width: 767px)"
         trailing={
-          session.signedIn ? (
-            <>
-              <RelayBudgetChip />
-              <BalanceChip />
-            </>
-          ) : (
+          session.signedIn ? undefined : (
             <Link to="/signin" className="chip chip-accent">
               {t("nav.signIn")}
             </Link>
@@ -140,9 +135,7 @@ function Guard({ children }: { children: ReactNode }) {
 }
 
 const SIGNED_IN = [
-  ["usage", Usage],
   ["keys", Keys],
-  ["speedometer", Speedometer],
   ["wallet", WalletPage],
   ["profile", Profile],
 ] as const;
@@ -162,9 +155,11 @@ function Site() {
             <Route index element={<Overview signedIn={session.signedIn} />} />
             <Route path="signin" element={session.signedIn ? <Navigate to="/usage" replace /> : <SignIn gate={gate} />} />
             <Route path="sla" element={<Sla />} />
-            <Route path="guide" element={<Guide />} />
+            <Route path="guide" element={<UsageHub tutorial />} />
             <Route path="prices" element={<Prices />} />
             <Route path="use-cases" element={<UseCases />} />
+            <Route path="usage" element={<UsageHub />} />
+            <Route path="speedometer" element={<Speedometer />} />
             {SIGNED_IN.map(([path, Page]) => (
               <Route
                 key={path}

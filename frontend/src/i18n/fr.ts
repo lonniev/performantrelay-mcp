@@ -447,6 +447,16 @@ const words: Translation = {
   "tour.guide.steps.says": "Suivez ces étapes, de la connexion à la mesure du relais.",
   "tour.guide.tutorial.title": "Tutoriel en direct",
   "tour.guide.tutorial.says": "Chaque page propose une courte visite guidée de ses commandes ; gérez-la depuis votre Profil.",
+  "nav.usageTutorial": "Usage et tutoriel",
+  "hub.tabs": "Usage et tutoriel",
+  "hub.signInSays": "Connectez-vous avec votre npub pour voir votre budget d'événements du relais et acheter une tranche d'usage. Vous débutez ? L'onglet Tutoriel vous guide.",
+  "profile.balances": "Vos soldes",
+  "profile.relayBudgetLink": "Voir l'usage et acheter une tranche",
+  "profile.creditsLink": "Ouvrir les crédits",
+  "speed.sampleBadge": "Aperçu d'exemple",
+  "speed.sampleSays": "Ce sont des temps d'exemple, pas une mesure. Lancez une course réelle pour voir les temps aller-retour depuis votre propre navigateur.",
+  "speed.sampleRun": "Lancer une course réelle",
+  "speed.sampleBuy": "Acheter une tranche de départ à 100 sats",
 };
 
 export default words;

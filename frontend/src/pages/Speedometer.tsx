@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { Link } from "react-router-dom";
-import { Flag, Gauge, Lock, Trophy } from "lucide-react";
+import { Eye, Flag, Gauge, Lock, Trophy } from "lucide-react";
 import { generateSecretKey, type VerifiedEvent } from "nostr-tools";
 import { defaultSigner, npubToHex, secretKeySigner, type Signer } from "@tollbooth-dpyc/web";
 import { tourTarget, useSession, useTour } from "@tollbooth-dpyc/web/react";
@@ -60,6 +60,32 @@ interface LiveRelay {
 
 const emptyRun = (url: string): RelayRun => ({ url, connectMs: null, readMs: null, pings: [], error: null });
 
+/**
+ * Example timings for the ghosted sample preview shown before a live race.
+ * Illustrative only: never mixed into a live race.
+ */
+const SAMPLE_TIMINGS: Record<string, { connect: number; read: number; write: number; deliver: number }> = {
+  [RELAY_URL]: { connect: 46, read: 38, write: 104, deliver: 162 },
+  "wss://relay.damus.io": { connect: 188, read: 121, write: 176, deliver: 298 },
+  "wss://nos.lol": { connect: 236, read: 149, write: 193, deliver: 341 },
+  "wss://relay.primal.net": { connect: 164, read: 112, write: 158, deliver: 271 },
+};
+const SAMPLE_JITTER = [-9, 5, 0, 7, -3, 11, -6, 2, 8, -4, 3, -7, 6, -1, 10, -5, 4, -8, 1, 9];
+
+export function sampleRun(url: string, pings: number): RelayRun {
+  const base = SAMPLE_TIMINGS[url] ?? { connect: 210, read: 135, write: 182, deliver: 315 };
+  return {
+    url,
+    connectMs: base.connect,
+    readMs: base.read,
+    error: null,
+    pings: Array.from({ length: pings }, (_, i) => {
+      const d = SAMPLE_JITTER[i % SAMPLE_JITTER.length];
+      return { n: i + 1, writeMs: base.write + d, deliverMs: base.deliver + d, ok: true, message: "" };
+    }),
+  };
+}
+
 /** The latency a ping is judged by on the dial: delivery when it arrived, else the write. */
 const pingMs = (p: RelayRun["pings"][number]) => p.deliverMs ?? p.writeMs;
 
@@ -67,7 +93,7 @@ export default function Speedometer() {
   const t = useT();
   useTour("speedometer");
   const session = useSession();
-  const account = useRelayAccount();
+  const account = useRelayAccount(session.signedIn);
   const patronHex = patronHexOf(session.npub);
   const [rivals, setRivals] = useState<string[]>([...PUBLIC_RELAYS]);
   const [custom, setCustom] = useState("");
@@ -125,25 +151,37 @@ export default function Speedometer() {
   };
 
   const racing = phase === "racing" || phase === "signing";
-  const shown = order.length > 0 && phase !== "idle";
-  const runs = order.map((u) => live[u]?.run ?? emptyRun(u));
+  /** Before any live race (and again only if a race fails to start), show a ghosted sample of the finished cockpit. */
+  const preview = phase === "idle";
+  const liveShown = order.length > 0 && phase !== "idle";
+  const shown = preview || liveShown;
+  const previewOrder = [RELAY_URL, ...rivals];
+  const previewLive: Record<string, LiveRelay> = preview
+    ? Object.fromEntries(previewOrder.map((u) => [u, { run: sampleRun(u, pings), stage: "done" as const }]))
+    : {};
+  const viewOrder = preview ? previewOrder : order;
+  const viewLive = preview ? previewLive : live;
+  const viewTotal = preview ? pings : total;
+  const runs = viewOrder.map((u) => viewLive[u]?.run ?? emptyRun(u));
   const summaries = runs.map(summarize);
   // The leader is whoever leads on full round-trip p50 (publish -> subscriber) among relays that delivered everything so far.
   const lead = leader(summaries);
   const finished = phase === "done";
-  // Default: PerformantRelay before and during a race; the round-trip winner once finished (PerformantRelay if none delivered).
-  const defaultSelection = finished ? (lead ?? RELAY_URL) : RELAY_URL;
+  // Default: PerformantRelay during a race; the round-trip winner once finished (PerformantRelay if none delivered).
+  const defaultSelection = finished || preview ? (lead ?? RELAY_URL) : RELAY_URL;
   const selected =
-    selectedRelayUrl !== null && shown && order.includes(selectedRelayUrl) ? selectedRelayUrl : defaultSelection;
+    !preview && selectedRelayUrl !== null && liveShown && order.includes(selectedRelayUrl)
+      ? selectedRelayUrl
+      : defaultSelection;
   const selectRelay = (url: string) => setSelectedRelayUrl(url);
   const bars = (p50: (s: RelaySummary) => number | null, p95?: (s: RelaySummary) => number | null): BarRow[] =>
     summaries.map((s) => ({ url: s.url, p50: p50(s), p95: p95?.(s), lead: s.url === lead, selected: s.url === selected }));
   const competition = [...new Set([...PUBLIC_RELAYS, ...rivals])].filter((url) => url !== RELAY_URL);
-  const subjectUrls = order.filter((u) => u === RELAY_URL);
-  const rivalUrls = order.filter((u) => u !== RELAY_URL);
+  const subjectUrls = viewOrder.filter((u) => u === RELAY_URL);
+  const rivalUrls = viewOrder.filter((u) => u !== RELAY_URL);
 
   const gauge = (url: string) => {
-    const entry = live[url] ?? { run: emptyRun(url), stage: "waiting" as const };
+    const entry = viewLive[url] ?? { run: emptyRun(url), stage: "waiting" as const };
     const { run, stage } = entry;
     const s = summarize(run);
     const last = run.pings.at(-1);
@@ -160,18 +198,19 @@ export default function Speedometer() {
         subject={url === RELAY_URL}
         stage={stage}
         pings={run.pings}
-        total={total}
+        total={viewTotal}
         valueMs={valueMs}
         deliveredPct={run.pings.length ? s.successPct : null}
         error={stage === "done" ? run.error : null}
         leader={url === lead}
         selected={url === selected}
-        onSelect={() => selectRelay(url)}
+        onSelect={preview ? undefined : () => selectRelay(url)}
       />
     );
   };
 
-  const selectedEntry = shown ? live[selected] : undefined;
+  const selectedEntry = shown ? viewLive[selected] : undefined;
+  const diagramDone = finished || preview;
   const selectedRun = selectedEntry ? selectedEntry.run : null;
   const selectedSummary = selectedRun ? summarize(selectedRun) : null;
   const selectedStage: RaceStage | "waiting" | "idle" = shown ? (selectedEntry?.stage ?? "waiting") : "idle";
@@ -280,8 +319,44 @@ export default function Speedometer() {
         </div>
       )}
 
-      <section className="card cockpit-main" data-testid={shown ? "live-race" : "cockpit-preview"} data-phase={phase}>
-        <div className={shown ? "cockpit-top" : "cockpit-top cockpit-top-idle"}>
+      {preview && (
+        <section className="card sample-banner" data-testid="sample-preview-banner" role="note">
+          <span className="sample-badge">
+            <Eye size={14} aria-hidden />
+            {t("speed.sampleBadge")}
+          </span>
+          <p className="text-sm">{t("speed.sampleSays")}</p>
+          <span className="sample-actions">
+            {!session.signedIn ? (
+              <>
+                <Link to="/signin" className="chip chip-sm chip-accent">
+                  {t("nav.signIn")}
+                </Link>
+                <Link to={`/usage?sats=${TRANCHES[0]}`} className="chip chip-sm">
+                  {t("speed.sampleBuy")}
+                </Link>
+              </>
+            ) : ready ? (
+              <button type="button" className="chip chip-sm chip-accent" onClick={() => void race()}>
+                {t("speed.sampleRun")}
+              </button>
+            ) : !funded ? (
+              <Link to={`/usage?sats=${TRANCHES[0]}`} className="chip chip-sm chip-accent">
+                {t("speed.sampleBuy")}
+              </Link>
+            ) : null}
+          </span>
+        </section>
+      )}
+
+      <section
+        className={preview ? "card cockpit-main sample-ghost" : "card cockpit-main"}
+        data-testid={preview ? "sample-preview" : "live-race"}
+        data-phase={phase}
+        inert={preview || undefined}
+        aria-hidden={preview || undefined}
+      >
+        <div className="cockpit-top">
         {shown && (
         <div className="cockpit-hero">
           {shown && (
@@ -294,15 +369,15 @@ export default function Speedometer() {
             <div className="cockpit-right grid content-start gap-3">
             <div className="cockpit-track grid content-start gap-3">
               <RaceTrack
-                order={order}
-                live={live}
-                total={total}
+                order={viewOrder}
+                live={viewLive}
+                total={viewTotal}
                 lead={lead}
                 racing={racing}
                 selected={selected}
-                onSelect={selectRelay}
+                onSelect={preview ? undefined : selectRelay}
               />
-              {finished && <Finish summaries={summaries} lead={lead} />}
+              {diagramDone && <Finish summaries={summaries} lead={lead} />}
             </div>
         {shown && rivalUrls.length > 0 && (
           <div className="cockpit-rivals-row grid gap-2" data-testid="gauges-competition">
@@ -314,17 +389,17 @@ export default function Speedometer() {
           )}
         </div>
         )}
-        <div className={shown ? "cockpit-mid" : "cockpit-mid cockpit-mid-idle"} {...tourTarget("speedometer.stages")}>
+        <div className="cockpit-mid" {...tourTarget("speedometer.stages")}>
         <NetworkStages
           stage={selectedStage}
           run={selectedRun}
           summary={selectedSummary}
           relay={selected === RELAY_URL ? "PerformantRelay" : host(selected)}
-          selectable={shown}
+          selectable={liveShown}
         />
         {shown && (
           <div className="cockpit-lower">
-            <div className="metrics-matrix" data-testid={finished ? "metrics" : "metrics-live"}>
+            <div className="metrics-matrix" data-testid={preview ? "metrics-sample" : finished ? "metrics" : "metrics-live"}>
               <LatencyBars title={`${t("speed.write")} · p50 / p95`} rows={bars((s) => s.writeP50, (s) => s.writeP95)} />
               <LatencyBars title={`${t("speed.deliver")} · p50 / p95`} rows={bars((s) => s.deliverP50, (s) => s.deliverP95)} />
               <LatencyBars title={t("speed.read")} rows={bars((s) => s.readMs)} />
@@ -366,7 +441,8 @@ function RaceTrack({
   lead: string | null;
   racing: boolean;
   selected: string;
-  onSelect: (url: string) => void;
+  /** Omitted in the sample preview, where lanes are not clickable. */
+  onSelect?: (url: string) => void;
 }) {
   const t = useT();
   return (
@@ -381,17 +457,9 @@ function RaceTrack({
         const share = total ? run.pings.length / total : 0;
         const subject = url === RELAY_URL;
         const isSelected = url === selected;
-        return (
-          <button
-            key={url}
-            type="button"
-            className={isSelected ? "race-lane race-lane-pick race-lane-selected" : "race-lane race-lane-pick"}
-            data-testid={`lane-${host(url)}`}
-            data-selected={isSelected}
-            aria-pressed={isSelected}
-            aria-label={t("speed.selectRelay", { relay: subject ? "PerformantRelay" : host(url) })}
-            onClick={() => onSelect(url)}
-          >
+        const laneClass = isSelected ? "race-lane race-lane-pick race-lane-selected" : "race-lane race-lane-pick";
+        const body = (
+          <>
             <span className="flex min-w-0 items-center gap-1 truncate font-mono text-xs" title={url}>
               {url === lead && <Trophy size={12} aria-label={t("speed.leader")} className="shrink-0 text-[var(--tb-accent)]" />}
               {subject ? "PerformantRelay" : host(url)}
@@ -406,7 +474,25 @@ function RaceTrack({
             <span className="text-right text-xs tabular-nums">
               {run.pings.length}/{total} · {formatMs(s.deliverP50)}
             </span>
+          </>
+        );
+        return onSelect ? (
+          <button
+            key={url}
+            type="button"
+            className={laneClass}
+            data-testid={`lane-${host(url)}`}
+            data-selected={isSelected}
+            aria-pressed={isSelected}
+            aria-label={t("speed.selectRelay", { relay: subject ? "PerformantRelay" : host(url) })}
+            onClick={() => onSelect(url)}
+          >
+            {body}
           </button>
+        ) : (
+          <div key={url} className={laneClass} data-testid={`lane-${host(url)}`} data-selected={isSelected}>
+            {body}
+          </div>
         );
       })}
     </div>

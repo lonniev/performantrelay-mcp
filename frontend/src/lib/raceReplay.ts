@@ -1,5 +1,5 @@
 /**
- * The official race, shown on the same race track as a browser race.
+ * A race the MCP ran, shown on the Race Track.
  *
  * The MCP runs it from its own host and answers once it is over, so the
  * console replays it at the pace it was measured: each lane shows its
@@ -7,12 +7,12 @@
  * observer replays the same figures.
  */
 
-import type { OfficialLane, OfficialPing } from "./relay.ts";
+import type { RaceLane, RacePing } from "./relay.ts";
 import type { Ping, RaceStage, RelayRun } from "./speedometer.ts";
 
-const ping = (p: OfficialPing): Ping => ({ n: p.n, writeMs: p.write_ms, deliverMs: p.deliver_ms, ok: p.ok, message: p.message });
+const ping = (p: RacePing): Ping => ({ n: p.n, writeMs: p.write_ms, deliverMs: p.deliver_ms, ok: p.ok, message: p.message });
 
-export function officialRun(lane: OfficialLane): RelayRun {
+export function laneRun(lane: RaceLane): RelayRun {
   return {
     url: lane.url,
     connectMs: lane.connect_ms,
@@ -35,10 +35,10 @@ const replayMs = (p: Ping) => Math.min(REPLAY_PING_CAP_MS, p.deliverMs ?? REPLAY
 const sleepMs = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 /**
- * Replays finished official runs: not-started lanes at once, every other lane
+ * Replays a finished race's runs: not-started lanes at once, every other lane
  * from the line, revealing its warm-up and then each ping in turn.
  */
-export async function replayOfficial(runs: readonly RelayRun[], onFrame: ReplayFrame, sleep = sleepMs): Promise<void> {
+export async function replayRace(runs: readonly RelayRun[], onFrame: ReplayFrame, sleep = sleepMs): Promise<void> {
   const steps: { at: number; run: RelayRun; shown: number }[] = [];
   for (const run of runs) {
     if (run.notStarted) {

@@ -1,7 +1,7 @@
 /**
- * Top 5 relays by official-race round-trip p50 over the last 30 days: a compact
- * podium strip in the cockpit bar. Every row is a race the MCP ran from its own
- * host, so it is the same for every observer.
+ * Top 5 relays by round-trip p50 over the last 30 days: a compact podium strip
+ * in the cockpit bar. Every row is a race the MCP ran from its own host, so it
+ * is the same for every observer.
  */
 
 import { Medal, Trophy } from "lucide-react";
@@ -20,19 +20,16 @@ const name = (url: string) => (url === RELAY_URL ? "PerformantRelay" : url.repla
 const MEDAL = ["medal-gold", "medal-silver", "medal-bronze"];
 
 export default function Leaderboard({
-  vantage,
   board,
   error,
   loading,
   status,
   listed,
 }: {
-  /** Where the MCP runs official races from; null until the board loads. */
-  vantage: string | null;
   board: readonly BoardEntry[] | null;
   error: string | null;
   loading: boolean;
-  /** One line about how the last official race was recorded, if any. */
+  /** One line about how the last race was recorded, if any. */
   status?: string | null;
   /** Whether nostr.watch is likely to list the relay, which sets its icon's strength. */
   listed: (url: string) => boolean;
@@ -45,11 +42,9 @@ export default function Leaderboard({
       <div className="leaderboard-head">
         <Trophy size={15} aria-hidden className="text-[var(--tb-accent)]" />
         <FieldLabel label={t("board.title")} tip={t("board.tip")} />
-        {vantage && (
-          <span className="leaderboard-vantage" data-testid="board-vantage">
-            {t("board.official", { vantage })}
-          </span>
-        )}
+        <span className="leaderboard-where" data-testid="board-where">
+          {t("board.where")}
+        </span>
         {status && (
           <span className="text-xs text-[var(--tb-muted)]" role="status" data-testid="board-status">
             {status}

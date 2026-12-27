@@ -643,24 +643,11 @@ body {
   white-space: normal;
 }
 /* "Official races · AWS us-east-1 (Virginia)": the one vantage point every row was measured from. */
-.leaderboard-vantage {
+.leaderboard-where {
   font-size: 0.68rem;
   color: var(--tb-muted);
   overflow: hidden;
   text-overflow: ellipsis;
-}
-/* Whose race is on the track: the MCP's official race, or this browser's own view. */
-.race-source {
-  display: flex;
-  align-items: center;
-  gap: 0.375rem;
-  margin-bottom: 0.5rem;
-  font-size: 0.75rem;
-  color: var(--tb-muted);
-}
-.race-source[data-source="official"] {
-  color: var(--tb-accent);
-  font-weight: 600;
 }
 .leaderboard-empty {
   font-size: 0.8125rem;

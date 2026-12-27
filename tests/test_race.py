@@ -1,4 +1,4 @@
-"""The official race engine: warm start, warm-up ping, not-started lanes, deadline, scoring and limits."""
+"""The race engine: relay choice, public hosts only, warm start, warm-up ping, not-started lanes, deadline, scoring and limits."""
 
 from __future__ import annotations
 
@@ -55,29 +55,65 @@ def test_the_subscriber_listens_for_exactly_these_pings(probes):
 
 
 def test_no_picks_race_the_verified_three():
-    assert race.choose_relays(None, []) == [DEFAULT_RELAY_URL, *VERIFIED_RELAYS]
-    assert race.choose_relays([], []) == [DEFAULT_RELAY_URL, *VERIFIED_RELAYS]
+    assert race.choose_relays(None) == [DEFAULT_RELAY_URL, *VERIFIED_RELAYS]
+    assert race.choose_relays([]) == [DEFAULT_RELAY_URL, *VERIFIED_RELAYS]
 
 
-def test_picks_are_three_discovered_public_relays_in_canonical_form():
-    listed = [A, B, C, "wss://d.example"]
-    assert race.choose_relays(["wss://A.example/", B, "wss://c.example:443"], listed) == [DEFAULT_RELAY_URL, A, B, C]
-    # A verified relay is always raceable, listed or not.
-    assert race.choose_relays([A, B, VERIFIED_RELAYS[0]], [A, B]) == [DEFAULT_RELAY_URL, A, B, VERIFIED_RELAYS[0]]
+def test_any_one_to_five_wss_relays_race_in_canonical_form():
+    assert race.choose_relays(["wss://A.example/"]) == [DEFAULT_RELAY_URL, A]
+    five = [A, B, C, "wss://d.example", "wss://mine.example/nostr"]
+    assert race.choose_relays(["wss://a.example:443", *five[1:]]) == [DEFAULT_RELAY_URL, *five]
+
+
+def test_performantrelay_always_races_first_and_never_counts_against_the_cap():
+    five = [A, B, C, "wss://d.example", "wss://e.example"]
+    # Left out: added. Listed anywhere, in any spelling: kept once, first, and not counted.
+    assert race.choose_relays([B, A]) == [DEFAULT_RELAY_URL, B, A]
+    assert race.choose_relays([B, DEFAULT_RELAY_URL + "/", A, DEFAULT_RELAY_URL]) == [DEFAULT_RELAY_URL, B, A]
+    assert race.choose_relays([*five, DEFAULT_RELAY_URL]) == [DEFAULT_RELAY_URL, *five]
+    # Only PerformantRelay listed: it races the verified three.
+    assert race.choose_relays([DEFAULT_RELAY_URL]) == [DEFAULT_RELAY_URL, *VERIFIED_RELAYS]
 
 
 @pytest.mark.parametrize(("picks", "message"), [
-    ([A, B], "exactly 3"),
-    ([A, B, C, "wss://d.example"], "exactly 3"),
+    ([A, B, C, "wss://d.example", "wss://e.example", "wss://f.example"], "at most 5"),
     ([A, B, "https://c.example"], "not a raceable"),
     ([A, B, "wss://10.0.0.1"], "not a raceable"),
-    ([A, B, DEFAULT_RELAY_URL], "always races"),
     ([A, B, "wss://a.example/"], "picked twice"),
-    ([A, B, "wss://unknown.example"], "not a discovered public relay"),
 ])
 def test_picks_that_break_the_rules_are_refused(picks, message):
     with pytest.raises(RelayUsageError, match=message):
-        race.choose_relays(picks, [A, B, C])
+        race.choose_relays(picks)
+
+
+def _resolver(table: dict[str, list[str]]):
+    async def resolve(host: str) -> list[str]:
+        if host not in table:
+            raise OSError("no such host")
+        return table[host]
+
+    return resolve
+
+
+async def test_only_relays_that_resolve_to_public_addresses_race():
+    resolve = _resolver({"a.example": ["93.184.216.34", "2606:2800:220:1::1"], "b.example": ["104.16.0.1"]})
+    # PerformantRelay is never looked up; public relays pass.
+    await race.require_public([DEFAULT_RELAY_URL, A, B], resolve)
+
+
+@pytest.mark.parametrize(("addresses", "message"), [
+    (["127.0.0.1"], "public address"),
+    (["10.1.2.3"], "public address"),
+    (["169.254.169.254"], "public address"),
+    (["::1"], "public address"),
+    (["93.184.216.34", "192.168.0.9"], "public address"),
+    ([], "public address"),
+    (None, "does not resolve"),
+])
+async def test_a_relay_on_a_private_or_unknown_address_is_refused(addresses, message):
+    table = {} if addresses is None else {"sneaky.example": addresses}
+    with pytest.raises(RelayUsageError, match=message):
+        await race.require_public([DEFAULT_RELAY_URL, "wss://sneaky.example"], _resolver(table))
 
 
 # --- the race -------------------------------------------------------------
@@ -176,10 +212,10 @@ def test_each_caller_and_everyone_together_get_a_bounded_number_of_races_an_hour
     assert limits.try_start("alice") is None
     refused = limits.try_start("alice")
     assert refused is not None and refused["error_code"] == "race_rate_limited"
-    assert "2 official races per hour per npub" in refused["error"] and refused["retry_after_seconds"] == 3600
+    assert "2 races per hour per npub" in refused["error"] and refused["retry_after_seconds"] == 3600
     assert limits.try_start("bob") is None
     everyone = limits.try_start("carol")
-    assert everyone is not None and "3 official races per hour in all" in everyone["error"]
+    assert everyone is not None and "3 races per hour in all" in everyone["error"]
     clock.now += 3600
     assert limits.try_start("alice") is None
 
@@ -208,11 +244,9 @@ def _ts_const(path: Path, name: str) -> str:
     return match.group(1).strip()
 
 
-def test_the_consoles_race_rules_match_the_official_race():
+def test_the_consoles_choices_match_what_the_race_accepts():
     speedometer = FRONTEND / "lib" / "speedometer.ts"
-    assert int(_ts_const(speedometer, "PROBE_KIND")) == race.PROBE_KIND
-    assert int(_ts_const(speedometer, "TIMEOUT_MS")) == int(race.PING_TIMEOUT_SECONDS * 1000)
     assert int(_ts_const(speedometer, "DEFAULT_PINGS")) == race.DEFAULT_PINGS
     assert tuple(int(n) for n in re.findall(r"\d+", _ts_const(speedometer, "PING_COUNTS"))) == race.PING_COUNTS
     assert tuple(re.findall(r'"(wss://[^"]+)"', _ts_const(speedometer, "PUBLIC_RELAYS"))) == VERIFIED_RELAYS
-    assert int(_ts_const(FRONTEND / "lib" / "competitors.ts", "PICK_COUNT")) == race.PICK_COUNT
+    assert 1 <= int(_ts_const(FRONTEND / "lib" / "competitors.ts", "PICK_COUNT")) <= race.MAX_COMPETITORS

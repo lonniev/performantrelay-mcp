@@ -50,7 +50,6 @@ export function tours(t: Translate = tr): Record<string, Tour> {
     speedometer: {
       page: "speedometer",
       steps: [
-        step(t, "speedometer.official", { side: "top" }),
         step(t, "speedometer.run", { side: "top" }),
         step(t, "speedometer.stages", { side: "top" }),
       ],

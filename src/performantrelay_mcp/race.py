@@ -1,41 +1,44 @@
-"""The official Speedometer race, run by this MCP from its own host.
+"""The Speedometer race, run by this MCP from its own host (AWS us-east-1).
 
-It is the console's warm race (``raceAll`` in frontend/src/lib/speedometer.ts),
-run server-side so every observer, a browser or an agent, gets the same race
-from the same vantage point. Every figure is a round trip:
+There is one race and it runs here: the console and agents both choose the
+relays and call performantrelay_run_race, and every race is recorded on the
+leaderboard. Every figure is a round trip:
 
     connect   both sockets open
     read      REQ -> EOSE on a fresh subscription
     write     EVENT -> OK, on the publisher socket
     deliver   EVENT sent -> the same event arriving on the subscriber socket
 
-The race is warm: every relay is connected and subscribed before it starts,
-all ready lanes start together, and each sends one unscored warm-up ping
-before its scored pings on the same sockets. A relay that cannot get ready is
+Connection setup happens here but outside the race: every relay is connected
+and subscribed before it starts, all ready lanes start together, and each
+sends one unscored warm-up ping before its scored pings on the same sockets. A relay that cannot get ready is
 marked not started and is neither scored nor penalized.
 
 The pings are ephemeral kind 24133 events signed by the operator key this
 service already holds, p-tagged to itself. PerformantRelay admits exactly
 those unbilled; public relays take them like any other ephemeral event.
 
-The race rules (kind, ping counts, picks, timeouts, the leader and what is
-eligible for the leaderboard) are defined here once for the server, and
-tests/test_race.py checks the console's copies against them.
+The race rules (kind, ping counts, relay count, timeouts, the leader and what
+is eligible for the leaderboard) are defined here once, and tests/test_race.py
+checks the few the console shows (ping counts, the default competitors)
+against them.
 """
 
 from __future__ import annotations
 
 import asyncio
 import contextlib
+import ipaddress
 import json
 import logging
 import math
 import time
 import uuid
 from collections import deque
-from collections.abc import Awaitable, Callable, Iterable, Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Protocol
+from urllib.parse import urlsplit
 
 from performantrelay_mcp.config import DEFAULT_RELAY_URL
 from performantrelay_mcp.errors import RelayUsageError
@@ -46,8 +49,8 @@ PROBE_KIND = 24133
 #: The ping counts a race offers, as the relay's leaderboard accepts them.
 PING_COUNTS: tuple[int, ...] = (5, 10, 20)
 DEFAULT_PINGS = 5
-#: Public relays raced against PerformantRelay, which always races.
-PICK_COUNT = 3
+#: The most relays a caller may race against PerformantRelay, which always races.
+MAX_COMPETITORS = 5
 #: A ping (and each pre-race step) gives up after this long.
 PING_TIMEOUT_SECONDS = 5.0
 #: Once the lanes start, every ping must be sent within this; later ones count as missed.
@@ -93,30 +96,53 @@ async def websocket_connector(url: str, timeout: float) -> Socket:
 # ---------------------------------------------------------------------------
 
 
-def choose_relays(relays: Sequence[str] | None, listed: Iterable[str]) -> list[str]:
-    """PerformantRelay plus exactly three public relays, or the three verified ones when none are given.
+def choose_relays(relays: Sequence[str] | None) -> list[str]:
+    """PerformantRelay first, then the caller's 1 to MAX_COMPETITORS other relays, or the verified three.
 
-    Every pick must be a public relay that relay discovery lists, so a race can
-    reach only relays NIP-66 monitors (or the verified fallback) vouch for.
+    PerformantRelay always races: it is added when the caller leaves it out,
+    and listing it is allowed but never counts against the cap.
     """
-    if not relays:
-        return [DEFAULT_RELAY_URL, *VERIFIED_RELAYS]
-    if len(relays) != PICK_COUNT:
-        raise RelayUsageError(f"pick exactly {PICK_COUNT} public relays, or none for the verified three")
-    known = set(listed) | set(VERIFIED_RELAYS)
     picks: list[str] = []
-    for raw in relays:
+    for raw in relays or ():
         url = normalize_relay_url(raw)
         if url is None or not raceable_host(url):
             raise RelayUsageError(f"{raw!r} is not a raceable wss:// relay URL")
         if url == DEFAULT_RELAY_URL:
-            raise RelayUsageError(f"PerformantRelay always races; pick {PICK_COUNT} other relays")
+            continue
         if url in picks:
             raise RelayUsageError(f"{url} is picked twice")
-        if url not in known:
-            raise RelayUsageError(f"{url} is not a discovered public relay; pick from discover_public_relays")
         picks.append(url)
-    return [DEFAULT_RELAY_URL, *picks]
+    if len(picks) > MAX_COMPETITORS:
+        raise RelayUsageError(f"pick at most {MAX_COMPETITORS} relays to race against PerformantRelay")
+    return [DEFAULT_RELAY_URL, *(picks or VERIFIED_RELAYS)]
+
+
+Resolver = Callable[[str], Awaitable[list[str]]]
+
+
+async def resolve_host(host: str) -> list[str]:
+    """Every address `host` resolves to."""
+    infos = await asyncio.get_running_loop().getaddrinfo(host, 443)
+    return [str(info[4][0]) for info in infos]
+
+
+async def require_public(urls: Sequence[str], resolve: Resolver | None = None) -> None:
+    """Refuses a relay that does not resolve, or resolves to any non-public address.
+
+    A race opens sockets from this host, so a caller's URL must never reach
+    loopback, private or link-local addresses.
+    """
+    resolve = resolve or resolve_host
+    for url in urls:
+        if url == DEFAULT_RELAY_URL:
+            continue
+        host = urlsplit(url).hostname or ""
+        try:
+            addresses = await resolve(host)
+        except OSError as exc:
+            raise RelayUsageError(f"{url} does not resolve") from exc
+        if not addresses or not all(ipaddress.ip_address(a.split("%")[0]).is_global for a in addresses):
+            raise RelayUsageError(f"{url} does not resolve to a public address")
 
 
 def sign_probes(operator_privkey: str, count: int, *, created_at: int | None = None) -> tuple[list[dict[str, Any]], dict[str, Any]]:
@@ -131,7 +157,7 @@ def sign_probes(operator_privkey: str, count: int, *, created_at: int | None = N
         event = Event(
             pubkey=author,
             kind=PROBE_KIND,
-            content=f"performantrelay official race ping {n} {uuid.uuid4()}",
+            content=f"performantrelay race ping {n} {uuid.uuid4()}",
             created_at=at,
             tags=[["p", author]],
         )
@@ -373,7 +399,7 @@ class Race:
             p.lane.error = "could not connect"
             return p
         p.lane.connect_ms = _ms(self._clock() - t0)
-        p.sub = f"official-{uuid.uuid4().hex[:8]}"
+        p.sub = f"race-{uuid.uuid4().hex[:8]}"
         sub = p.sub
         start = self._clock()
         eose = p.subscriber.expect(lambda m: len(m) > 1 and m[0] in ("EOSE", "CLOSED") and m[1] == sub)
@@ -486,11 +512,11 @@ class RaceLimiter:
                 del self._callers[key]
         mine = self._callers.get(caller, deque())
         if self._running >= self._concurrent:
-            return _limited(f"{self._concurrent} official races are already running; try again shortly", BUSY_RETRY_SECONDS)
+            return _limited(f"{self._concurrent} races are already running; try again shortly", BUSY_RETRY_SECONDS)
         if len(mine) >= self._per_caller:
-            return _limited(f"at most {self._per_caller} official races per hour per npub", mine[0] + self._window - now)
+            return _limited(f"at most {self._per_caller} races per hour per npub", mine[0] + self._window - now)
         if len(self._all) >= self._per_window:
-            return _limited(f"at most {self._per_window} official races per hour in all", self._all[0] + self._window - now)
+            return _limited(f"at most {self._per_window} races per hour in all", self._all[0] + self._window - now)
         mine.append(now)
         self._callers[caller] = mine
         self._all.append(now)

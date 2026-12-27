@@ -28,7 +28,7 @@ from tollbooth.tool_identity import (
 )
 
 from performantrelay_mcp import __version__, race, service
-from performantrelay_mcp.config import DEFAULT_RELAY_URL, get_settings
+from performantrelay_mcp.config import DEFAULT_RELAY_URL
 from performantrelay_mcp.performant_relay_client import PerformantRelayClient, get_client
 from performantrelay_mcp.relay_discovery import RelayDiscovery
 from performantrelay_mcp.service import MAX_PURCHASE_SATS, MIN_PURCHASE_SATS
@@ -60,13 +60,14 @@ mcp = FastMCP(
         "performantrelay_revoke_relay_access stops writes from the caller's keys.\n"
         "performantrelay_discover_public_relays is public: race-ready public relays from NIP-66 "
         "monitors, for the Speedometer.\n"
-        "performantrelay_run_race(relays, pings) runs the official Speedometer race from this "
-        "service's host: PerformantRelay against 3 discovered public relays (default: the verified "
-        "three), 5, 10 or 20 pings, a warm start and one unscored warm-up ping. It returns every "
-        "lane's Connect/Read/Write/Delivery and records 100%-delivered lanes on the leaderboard "
-        "under the caller's proven npub. Free; rate-limited.\n"
-        "performantrelay_get_race_leaderboard is public: the top 5 relays by official-race "
-        "round-trip p50 over the last 30 days, with the vantage point the races ran from.\n\n"
+        "performantrelay_run_race(relays, pings) runs the Speedometer race from this service's "
+        "host (AWS us-east-1): PerformantRelay, always included, against 1 to 5 wss:// relays you "
+        "choose (default: the verified three), 5, 10 or 20 scored pings. Connections and one unscored warm-up ping "
+        "happen before the timed race. It returns every lane's Connect/Read/Write/Delivery and "
+        "records 100%-delivered lanes on the leaderboard under the caller's proven npub. Free; "
+        "rate-limited.\n"
+        "performantrelay_get_race_leaderboard is public: the top 5 relays by round-trip p50 over "
+        "the last 30 days, from those races.\n\n"
         "## Using the relay\n"
         "Add wss://performant.tollbooth-dpyc.org to the service's relay list. No SDK is "
         "needed. Events signed by a funded key are billed per event. Gift wraps and "
@@ -156,15 +157,15 @@ _DOMAIN_TOOLS = [
         category="free",
         title="Get the Speedometer leaderboard",
         behavior=READS_REMOTE,
-        intent="Public top 5 relays by official-race round-trip p50 over the last 30 days, with the vantage point",
+        intent="Public top 5 relays by round-trip p50 over the last 30 days, from races this service ran",
     ),
     ToolIdentity(
         tool_id=RUN_RACE_UUID,
         capability="run_race",
         category="free",
-        title="Run the official Speedometer race",
+        title="Run a Speedometer race",
         behavior=WRITES_REMOTE,
-        intent="Race PerformantRelay against 3 public relays from this host and record it on the leaderboard",
+        intent="Race PerformantRelay against the relays you choose from this host and record it on the leaderboard",
     ),
 ]
 
@@ -306,14 +307,14 @@ async def discover_public_relays() -> dict[str, Any]:
 
 @tool
 async def get_race_leaderboard() -> dict[str, Any]:
-    """The Speedometer's top 5 relays by official-race round-trip p50 over the last 30 days.
+    """The Speedometer's top 5 relays by round-trip p50 over the last 30 days.
 
-    One row per relay (its best result). Every row is an official race this
-    service ran from its own host (``vantage``, e.g. "AWS us-east-1 (Virginia)"),
-    with the npub that asked for it. Needs no npub.
+    One row per relay (its best result). Every row is a race this service ran
+    from its own host (AWS us-east-1) with run_race, with the npub that asked
+    for it. Needs no npub.
     """
     try:
-        return await service.get_race_leaderboard(_client(), vantage=get_settings().race_vantage)
+        return await service.get_race_leaderboard(_client())
     except ValueError as exc:
         return {"success": False, "error": str(exc)}
 
@@ -325,37 +326,35 @@ async def run_race(
     pings: int = race.DEFAULT_PINGS,
     npub: PatronNpub = "",
 ) -> dict[str, Any]:
-    """Run the official Speedometer race from this service's host and record it.
+    """Run a Speedometer race from this service's host (AWS us-east-1) and record it.
 
-    PerformantRelay races 3 public relays over real WebSockets, the same warm
-    race the console runs in a browser: every relay connects and subscribes
-    (REQ to EOSE) before the start, all lanes start together, and each sends
-    one unscored warm-up ping, then its scored pings. A relay that cannot get
-    ready is marked not started. Each lane reports Connect, Read, Write and
-    Delivery (publish to subscriber), and the leader is the lowest Delivery
-    p50 among relays that delivered every ping.
+    PerformantRelay races the relays you choose over real WebSockets. Setup is
+    not timed: every relay connects and subscribes (REQ to EOSE) first, then
+    sends one unscored warm-up ping; the race starts once every lane is ready,
+    with all lanes together. A relay that cannot get ready is marked not
+    started. Each lane reports Connect, Read, Write and Delivery (publish to
+    subscriber), and the leader is the lowest Delivery p50 among relays that
+    delivered every ping.
 
-    Lanes that delivered every ping go on the leaderboard under your npub,
-    with this host as the vantage point. Every observer gets the same race.
-    Free. Limits: 6 races an hour per npub, 60 an hour in all, 2 at once.
-    A race takes a few seconds and never more than about 40.
+    Every race is recorded: lanes that delivered every ping go on the
+    leaderboard under your npub. Free. Limits: 6 races an hour per npub, 60 an
+    hour in all, 2 at once. A race takes a few seconds and never more than
+    about 40.
 
     Args:
-        relays: Exactly 3 public relay URLs from discover_public_relays, or
-            omit for the verified three. PerformantRelay always races.
+        relays: 1 to 5 wss:// relay URLs that resolve to public addresses, or
+            omit for the verified three. PerformantRelay always races, first:
+            it is added when left out, and listing it never counts toward the 5.
         pings: Scored pings per relay: 5, 10 or 20.
     """
-    listed = [r["url"] for r in (await _discovery.relays())["relays"]]
     return await service.run_race(
         _client(),
         npub=npub,
         relays=relays,
         pings=pings,
-        listed=listed,
         limiter=_race_limiter,
         runner=_race,
         operator_privkey=runtime._get_nsec_hex(),
-        vantage=get_settings().race_vantage,
     )
 
 

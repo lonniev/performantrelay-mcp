@@ -69,9 +69,7 @@ export default function SpeedGauge({
     ? t("speed.unreachable")
     : stage === "waiting"
       ? t("speed.waiting")
-      : stage === "connecting"
-        ? t("speed.connecting")
-        : stage === "ready"
+      : stage === "ready"
           ? t("speed.ready")
               : stage === "warmup"
               ? t("speed.warmup")

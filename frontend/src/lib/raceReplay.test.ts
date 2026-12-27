@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { officialRun, REPLAY_PING_CAP_MS, replayOfficial } from "./officialRace.ts";
-import type { OfficialLane } from "./relay.ts";
+import { laneRun, REPLAY_PING_CAP_MS, replayRace } from "./raceReplay.ts";
+import type { RaceLane } from "./relay.ts";
 import type { RaceStage, RelayRun } from "./speedometer.ts";
 
-const lane = (url: string, deliver: (number | null)[], over: Partial<OfficialLane> = {}): OfficialLane => ({
+const lane = (url: string, deliver: (number | null)[], over: Partial<RaceLane> = {}): RaceLane => ({
   url,
   not_started: false,
   error: null,
@@ -18,7 +18,7 @@ const lane = (url: string, deliver: (number | null)[], over: Partial<OfficialLan
 async function replay(runs: RelayRun[]) {
   let now = 0;
   const frames: { at: number; url: string; stage: RaceStage; pings: number; warmup: boolean }[] = [];
-  await replayOfficial(
+  await replayRace(
     runs,
     (url, run, stage) => frames.push({ at: now, url, stage, pings: run.pings.length, warmup: run.warmup !== null }),
     async (ms) => {
@@ -28,9 +28,9 @@ async function replay(runs: RelayRun[]) {
   return frames;
 }
 
-describe("official race", () => {
+describe("race replay", () => {
   it("maps the MCP's lane onto the browser's run, field for field", () => {
-    expect(officialRun(lane("wss://a", [30, null]))).toEqual({
+    expect(laneRun(lane("wss://a", [30, null]))).toEqual({
       url: "wss://a",
       connectMs: 40,
       readMs: 20,
@@ -45,7 +45,7 @@ describe("official race", () => {
   });
 
   it("replays each lane from the line: warm-up, then each ping after its own round trip", async () => {
-    const frames = await replay([officialRun(lane("wss://a", [30, 30])), officialRun(lane("wss://b", [50, 50]))]);
+    const frames = await replay([laneRun(lane("wss://a", [30, 30])), laneRun(lane("wss://b", [50, 50]))]);
     const a = frames.filter((f) => f.url === "wss://a").map(({ at, stage, pings }) => [at, stage, pings]);
     expect(a).toEqual([
       [0, "ready", 0],
@@ -59,12 +59,12 @@ describe("official race", () => {
   });
 
   it("caps a missed ping's replay so a timeout does not stall the track", async () => {
-    const frames = await replay([officialRun(lane("wss://a", [null], { warmup: null }))]);
+    const frames = await replay([laneRun(lane("wss://a", [null], { warmup: null }))]);
     expect(frames.at(-1)).toMatchObject({ at: REPLAY_PING_CAP_MS, stage: "done", pings: 1, warmup: false });
   });
 
   it("shows a lane that never started at once, without replaying it", async () => {
-    const down = officialRun(lane("wss://down", [], { not_started: true, error: "could not connect", warmup: null }));
+    const down = laneRun(lane("wss://down", [], { not_started: true, error: "could not connect", warmup: null }));
     expect(await replay([down])).toEqual([{ at: 0, url: "wss://down", stage: "not-started", pings: 0, warmup: false }]);
   });
 });

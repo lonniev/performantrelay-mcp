@@ -10,10 +10,12 @@ import FieldLabel from "../components/FieldLabel.tsx";
 import Leaderboard from "../components/Leaderboard.tsx";
 import LatencyBars, { type BarRow } from "../components/LatencyBars.tsx";
 import NetworkStages from "../components/NetworkStages.tsx";
+import NostrWatchLink from "../components/NostrWatchLink.tsx";
 import RelayPicker from "../components/RelayPicker.tsx";
 import SpeedGauge from "../components/SpeedGauge.tsx";
 import { formatMs } from "../lib/stats.ts";
 import { loadPicks, PICK_COUNT, savePicks, type Picks } from "../lib/competitors.ts";
+import { listedOnNostrWatch } from "../lib/nostrWatch.ts";
 import { RELAY_URL, submitRaceResults, TRANCHES, type DiscoveredRelay } from "../lib/relay.ts";
 import {
   DEFAULT_PINGS,
@@ -103,6 +105,7 @@ export default function Speedometer() {
   const account = useRelayAccount(session.signedIn);
   const patronHex = patronHexOf(session.npub);
   const directory = usePublicRelays();
+  const discovered = directory.data?.relays.length ? directory.data.relays : VERIFIED;
   const leaderboard = useRaceLeaderboard();
   const [picks, setPicksState] = useState<Picks>(loadPicks);
   const setPicks = (next: Picks) => {
@@ -286,7 +289,7 @@ export default function Speedometer() {
         <RelayPicker
           picks={picks}
           onChange={setPicks}
-          relays={directory.data?.relays.length ? directory.data.relays : VERIFIED}
+          relays={discovered}
           directory={directory.data}
           discoveryFailed={directory.error !== null}
           disabled={busy}
@@ -324,6 +327,7 @@ export default function Speedometer() {
           error={leaderboard.error}
           loading={leaderboard.loading}
           status={boardStatus}
+          listed={(url) => listedOnNostrWatch(url, discovered, picks.custom)}
         />
         {error && (
           <p className="basis-full text-sm text-[var(--tb-danger)]" role="alert">
@@ -399,6 +403,7 @@ export default function Speedometer() {
                 racing={racing}
                 selected={selected}
                 onSelect={preview ? undefined : selectRelay}
+                listed={(url) => listedOnNostrWatch(url, discovered, picks.custom)}
               />
               {diagramDone && <Finish summaries={summaries} lead={lead} />}
             </div>
@@ -462,6 +467,7 @@ function RaceTrack({
   racing,
   selected,
   onSelect,
+  listed,
 }: {
   order: readonly string[];
   track: ReturnType<typeof raceTrack>;
@@ -471,6 +477,8 @@ function RaceTrack({
   selected: string;
   /** Omitted in the sample preview, where lanes are not clickable. */
   onSelect?: (url: string) => void;
+  /** Whether nostr.watch is likely to list the relay, which sets its icon's strength. */
+  listed: (url: string) => boolean;
 }) {
   const t = useT();
   const dense = track.lanes.some((l) => l.attempted > 10);
@@ -545,22 +553,27 @@ function RaceTrack({
             </span>
           </>
         );
-        return onSelect ? (
-          <button
-            key={url}
-            type="button"
-            className={laneClass}
-            data-testid={`lane-${host(url)}`}
-            data-selected={isSelected}
-            aria-pressed={isSelected}
-            aria-label={t("speed.selectRelay", { relay: subject ? "PerformantRelay" : host(url) })}
-            onClick={() => onSelect(url)}
-          >
-            {body}
-          </button>
-        ) : (
-          <div key={url} className={laneClass} data-testid={`lane-${host(url)}`} data-selected={isSelected}>
-            {body}
+        // The nostr.watch link sits beside the lane, not inside it: a link inside a button is invalid.
+        return (
+          <div key={url} className="race-row">
+            {onSelect ? (
+              <button
+                type="button"
+                className={laneClass}
+                data-testid={`lane-${host(url)}`}
+                data-selected={isSelected}
+                aria-pressed={isSelected}
+                aria-label={t("speed.selectRelay", { relay: subject ? "PerformantRelay" : host(url) })}
+                onClick={() => onSelect(url)}
+              >
+                {body}
+              </button>
+            ) : (
+              <div className={laneClass} data-testid={`lane-${host(url)}`} data-selected={isSelected}>
+                {body}
+              </div>
+            )}
+            <NostrWatchLink url={url} listed={listed(url)} />
           </div>
         );
       })}

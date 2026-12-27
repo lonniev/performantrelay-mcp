@@ -8,6 +8,7 @@ import { useEffect, useState } from "react";
 import { BadgeCheck, Eye, Plus, Search, UserRound, X } from "lucide-react";
 import { searchMatcher } from "@tollbooth-dpyc/web";
 import FieldLabel from "./FieldLabel.tsx";
+import { NostrWatchCredit } from "./NostrWatchLink.tsx";
 import { PICK_COUNT, removePick, setCustom, togglePick, type CustomRefusal, type Picks } from "../lib/competitors.ts";
 import type { DiscoveredRelay, RelayDirectory } from "../lib/relay.ts";
 import { useT, type MessageKey } from "../i18n/index.ts";
@@ -222,6 +223,7 @@ export default function RelayPicker({
             <p className="text-[0.7rem] text-[var(--tb-muted)]" data-testid="picker-source">
               {source}
             </p>
+            <NostrWatchCredit />
           </div>
         </>
       )}

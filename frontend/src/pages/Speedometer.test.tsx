@@ -857,3 +857,98 @@ describe("segmented race track", () => {
     expect(w("offchain.pub")).toBeCloseTo(100);
   });
 });
+
+describe("nostr.watch links on the Speedometer", () => {
+  const listedState = (scope: HTMLElement, host: string) => {
+    const link = within(scope).getByTestId("nostr-watch-" + host);
+    return { listed: link.getAttribute("data-listed"), dim: link.classList.contains("nostr-watch-link-dim"), href: link.getAttribute("href") };
+  };
+
+  it("gives every Race Track lane a nostr.watch icon, dimmed for PerformantRelay and the viewer's own relay", async () => {
+    show();
+    fireEvent.click(screen.getByRole("button", { name: "Choose relays" }));
+    const panel = await screen.findByTestId("picker-panel");
+    fireEvent.click(screen.getByRole("button", { name: "Remove relay.primal.net" }));
+    fireEvent.change(within(panel).getByRole("textbox", { name: /Your own relay/ }), { target: { value: "wss://mine.example:8443/inbox" } });
+    fireEvent.click(within(panel).getByRole("button", { name: "Use" }));
+    fireEvent.click(within(panel).getByRole("button", { name: "Done" }));
+
+    const ghost = screen.getByTestId("sample-preview");
+    await waitFor(() => expect(listedState(ghost, "relay.snort.social").listed).toBe("true"));
+    expect(listedState(ghost, "relay.snort.social")).toEqual({
+      listed: "true",
+      dim: false,
+      href: "https://nostr.watch/relays/wss/relay.snort.social/",
+    });
+    expect(listedState(ghost, "offchain.pub").listed).toBe("true");
+    expect(listedState(ghost, "performant.tollbooth-dpyc.org")).toEqual({
+      listed: "false",
+      dim: true,
+      href: "https://nostr.watch/relays/wss/performant.tollbooth-dpyc.org/",
+    });
+    expect(listedState(ghost, "mine.example:8443/inbox")).toEqual({
+      listed: "false",
+      dim: true,
+      href: "https://nostr.watch/relays/wss/mine.example:8443/inbox/",
+    });
+    expect(within(ghost).getByRole("link", { name: "PerformantRelay: not yet listed on nostr.watch", hidden: true })).toBeInTheDocument();
+    // The icon is a sibling of the lane button, so the lane keeps its own click.
+    const lane = within(ghost).getByTestId("lane-relay.snort.social");
+    expect(lane.parentElement).toHaveClass("race-row");
+    expect(lane.querySelector("a")).toBeNull();
+  });
+
+  it("keeps the nostr.watch icons on the live Race Track after a race", async () => {
+    show();
+    await waitFor(() => expect(runButton()).toBeEnabled());
+    fireEvent.click(runButton());
+    const live = await screen.findByTestId("live-race");
+    await waitFor(() => expect(live).toHaveAttribute("data-phase", "done"));
+    expect(within(live).getAllByTestId(/^nostr-watch-/).map((a) => [a.dataset.testid, a.dataset.listed])).toEqual([
+      ["nostr-watch-performant.tollbooth-dpyc.org", "false"],
+      ["nostr-watch-relay.snort.social", "true"],
+      ["nostr-watch-offchain.pub", "true"],
+      ["nostr-watch-relay.primal.net", "true"],
+    ]);
+  });
+
+  it("dims Race Track icons for the verified fallback relays, which no monitor reported", async () => {
+    vi.mocked(discoverPublicRelays).mockRejectedValue(new Error("offline"));
+    show();
+    const ghost = await screen.findByTestId("sample-preview");
+    await waitFor(() => expect(discoverPublicRelays).toHaveBeenCalled());
+    expect(listedState(ghost, "relay.snort.social")).toMatchObject({ listed: "false", dim: true });
+    expect(listedState(ghost, "relay.primal.net")).toMatchObject({ listed: "false", dim: true });
+  });
+
+  it("puts the same icon on Top 5 rows, dimmed when the relay is not in discovery", async () => {
+    vi.mocked(getRaceLeaderboard).mockResolvedValue({
+      success: true,
+      size: 5,
+      window_days: 30,
+      board: [
+        entry(1, "wss://performant.tollbooth-dpyc.org", 61.5),
+        entry(2, "wss://relay.snort.social", 103),
+        entry(3, "wss://stranger.example", 140),
+      ],
+    });
+    show();
+    const rows = await screen.findAllByTestId("board-row");
+    await waitFor(() => expect(listedState(rows[1], "relay.snort.social").listed).toBe("true"));
+    expect(listedState(rows[0], "performant.tollbooth-dpyc.org")).toMatchObject({ listed: "false", dim: true });
+    expect(listedState(rows[2], "stranger.example")).toMatchObject({ listed: "false", dim: true });
+    expect(within(rows[1]).getByRole("link", { name: "Open relay.snort.social on nostr.watch" })).toHaveAttribute(
+      "href",
+      "https://nostr.watch/relays/wss/relay.snort.social/",
+    );
+  });
+
+  it("thanks nostr.watch under the picker's discovery source line", async () => {
+    show();
+    fireEvent.click(screen.getByRole("button", { name: "Choose relays" }));
+    const panel = await screen.findByTestId("picker-panel");
+    const credit = within(panel).getByTestId("nostr-watch-credit");
+    expect(credit.previousElementSibling).toBe(within(panel).getByTestId("picker-source"));
+    expect(within(credit).getByRole("link", { name: "nostr.watch" })).toHaveAttribute("href", "https://nostr.watch/");
+  });
+});

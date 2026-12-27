@@ -1,7 +1,7 @@
 import { finalizeEvent, generateSecretKey, getPublicKey, type VerifiedEvent } from "nostr-tools";
 import { describe, expect, it } from "vitest";
 import {
-  isRelayUrl,
+  eligibleResults,
   leader,
   matchesFilter,
   probeTemplate,
@@ -239,10 +239,23 @@ describe("summaries", () => {
     expect(leader([{ ...base, url: "wss://a", writeP50: 3, deliverP50: null, successPct: 0 }])).toBeNull();
   });
 
-  it("accepts only ws and wss relay URLs", () => {
-    expect(isRelayUrl("wss://relay.example")).toBe(true);
-    expect(isRelayUrl(" ws://localhost:7777 ")).toBe(true);
-    expect(isRelayUrl("https://relay.example")).toBe(false);
-    expect(isRelayUrl("relay.example")).toBe(false);
+  it("submits to the leaderboard only relays that delivered every attempted ping, with each round trip", () => {
+    const ping = (n: number, deliverMs: number | null, writeMs: number | null = 50) => ({
+      n,
+      writeMs,
+      deliverMs,
+      ok: deliverMs !== null,
+      message: "",
+    });
+    const run = (url: string, pings: ReturnType<typeof ping>[]) => ({ url, connectMs: 1, readMs: 1, error: null, pings });
+    const clean = run("wss://clean", [1, 2, 3, 4, 5].map((n) => ping(n, 60 + n)));
+    const missed = run("wss://missed", [1, 2, 3, 4, 5].map((n) => ping(n, n === 3 ? null : 70)));
+    const short = run("wss://short", [1, 2, 3, 4].map((n) => ping(n, 70)));
+    // A write that was never delivered is not a round trip, however fast.
+    const writeOnly = run("wss://write-only", [1, 2, 3, 4, 5].map((n) => ({ ...ping(n, null), ok: true })));
+    expect(eligibleResults([clean, missed, short, writeOnly], 5)).toEqual([
+      { relay_url: "wss://clean", attempted: 5, deliver_ms: [61, 62, 63, 64, 65] },
+    ]);
+    expect(eligibleResults([missed], 5)).toEqual([]);
   });
 });

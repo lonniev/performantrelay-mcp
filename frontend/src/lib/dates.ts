@@ -10,7 +10,10 @@ export const DATE_TIME: Intl.DateTimeFormatOptions = {
   minute: "2-digit",
 };
 
-export function formatUnix(seconds: number | null | undefined, zone: string): string {
+/** A day without the clock, for compact rows. */
+export const DATE_ONLY: Intl.DateTimeFormatOptions = { year: "numeric", month: "short", day: "numeric" };
+
+export function formatUnix(seconds: number | null | undefined, zone: string, options: Intl.DateTimeFormatOptions = DATE_TIME): string {
   if (!seconds) return "—";
-  return formatDateTime(new Date(seconds * 1000).toISOString(), zone, DATE_TIME);
+  return formatDateTime(new Date(seconds * 1000).toISOString(), zone, options);
 }

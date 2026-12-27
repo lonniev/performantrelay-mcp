@@ -28,7 +28,9 @@ from tollbooth.tool_identity import (
 )
 
 from performantrelay_mcp import __version__, service
+from performantrelay_mcp.config import DEFAULT_RELAY_URL
 from performantrelay_mcp.performant_relay_client import PerformantRelayClient, get_client
+from performantrelay_mcp.relay_discovery import RelayDiscovery
 from performantrelay_mcp.service import MAX_PURCHASE_SATS, MIN_PURCHASE_SATS
 
 logger = logging.getLogger(__name__)
@@ -55,7 +57,13 @@ mcp = FastMCP(
         "performantrelay_unregister_relay_pubkey removes one of those keys.\n"
         "performantrelay_get_relay_metrics is public: p50/p95 accept latency, uptime, "
         "active sockets, event counters, and the protocol-kind policy.\n"
-        "performantrelay_revoke_relay_access stops writes from the caller's keys.\n\n"
+        "performantrelay_revoke_relay_access stops writes from the caller's keys.\n"
+        "performantrelay_discover_public_relays is public: race-ready public relays from NIP-66 "
+        "monitors, for the Speedometer.\n"
+        "performantrelay_get_race_leaderboard is public: the Speedometer's top 5 relays by "
+        "browser-measured round-trip p50 over the last 30 days.\n"
+        "performantrelay_submit_race_results records one race's 100%-delivered results under "
+        "the caller's proven npub.\n\n"
         "## Using the relay\n"
         "Add wss://performant.tollbooth-dpyc.org to the service's relay list. No SDK is "
         "needed. Events signed by a funded key are billed per event. Gift wraps and "
@@ -74,6 +82,9 @@ UNREGISTER_RELAY_PUBKEY_UUID = "5b09ff39-acbc-4fab-9ca5-c019daf3c063"
 CHECK_RELAY_STATUS_UUID = "21735a17-81fe-450f-9c1c-0f34f65be0cc"
 GET_RELAY_METRICS_UUID = "3e400bd5-6162-4d08-95f9-9af2a7383490"
 REVOKE_RELAY_ACCESS_UUID = "58df321c-b2f7-4836-a29d-c8c0a275392a"
+DISCOVER_PUBLIC_RELAYS_UUID = "836733fe-7ccc-4129-a9a9-8b80ea3b7dc7"
+GET_RACE_LEADERBOARD_UUID = "107260e3-ad5c-40e2-9700-5c52f79f1a37"
+SUBMIT_RACE_RESULTS_UUID = "6f82cc10-bf07-4922-82f3-364ce734d29d"
 
 _DOMAIN_TOOLS = [
     ToolIdentity(
@@ -128,6 +139,30 @@ _DOMAIN_TOOLS = [
         behavior=WRITES_REMOTE,
         intent="Refuse further writes from the caller's npub and registered keys",
     ),
+    ToolIdentity(
+        tool_id=DISCOVER_PUBLIC_RELAYS_UUID,
+        capability="discover_public_relays",
+        category="free",
+        title="Discover public relays",
+        behavior=READS_REMOTE,
+        intent="Public, race-ready Nostr relays from NIP-66 monitors, for the Speedometer",
+    ),
+    ToolIdentity(
+        tool_id=GET_RACE_LEADERBOARD_UUID,
+        capability="get_race_leaderboard",
+        category="free",
+        title="Get the Speedometer leaderboard",
+        behavior=READS_REMOTE,
+        intent="Public top 5 relays by browser-measured round-trip p50 over the last 30 days",
+    ),
+    ToolIdentity(
+        tool_id=SUBMIT_RACE_RESULTS_UUID,
+        capability="submit_race_results",
+        category="free",
+        title="Submit Speedometer race results",
+        behavior=WRITES_REMOTE,
+        intent="Record one race's 100%-delivered relay results on the leaderboard under the caller's npub",
+    ),
 ]
 
 TOOL_REGISTRY: dict[str, ToolIdentity] = {ti.tool_id: ti for ti in _DOMAIN_TOOLS}
@@ -173,6 +208,10 @@ tool = register_standard_tools(
 
 def _client() -> PerformantRelayClient:
     return get_client(runtime._get_nsec_hex)
+
+
+# PerformantRelay is always in the race, so it is never offered as a competitor.
+_discovery = RelayDiscovery(exclude=[DEFAULT_RELAY_URL])
 
 
 @tool
@@ -245,6 +284,47 @@ async def get_relay_metrics() -> dict[str, Any]:
 async def revoke_relay_access(npub: PatronNpub = "") -> dict[str, Any]:
     """Refuse further writes from your npub and its registered keys. A later purchase reactivates it."""
     return await service.revoke_relay_access(_client(), npub=npub)
+
+
+@tool
+async def discover_public_relays() -> dict[str, Any]:
+    """Public relays the Speedometer can race, discovered from NIP-66 relay monitors.
+
+    Monitors' kind-30166 events from the last day, minus relays that need auth or
+    payment or refuse kind 24133; nostr.watch's list when no monitor answers; the
+    three verified competitors (always listed first) when both fail. Cached for
+    a few hours. Needs no npub.
+    """
+    return {"success": True, **(await _discovery.relays())}
+
+
+@tool
+async def get_race_leaderboard() -> dict[str, Any]:
+    """The Speedometer's top 5 relays by browser-measured round-trip p50 over the last 30 days.
+
+    One row per relay (its best result), from races run by signed-in patrons.
+    Needs no npub.
+    """
+    try:
+        return await service.get_race_leaderboard(_client())
+    except ValueError as exc:
+        return {"success": False, "error": str(exc)}
+
+
+@tool
+@runtime.paid_tool(SUBMIT_RACE_RESULTS_UUID)
+async def submit_race_results(results: list[dict[str, Any]], npub: PatronNpub = "") -> dict[str, Any]:
+    """Record one Speedometer race on the leaderboard under your proven npub.
+
+    Only relays that delivered every attempted ping are eligible. The relay
+    recomputes p50 from the raw round trips, keeps one row per relay and only
+    the best five of the last 30 days, and limits each npub to 12 races an hour.
+
+    Args:
+        results: Up to 4 relay results, each {"relay_url": "wss://...",
+            "attempted": 5, 10 or 20, "deliver_ms": [one round trip in ms per delivered ping]}.
+    """
+    return await service.submit_race_results(_client(), npub=npub, results=results)
 
 
 def main() -> None:

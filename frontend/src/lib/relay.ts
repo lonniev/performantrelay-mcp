@@ -113,6 +113,72 @@ export async function getRelayMetrics(): Promise<RelayMetrics> {
   return refuse(await callTool<RelayMetrics>("get_relay_metrics", {}, { bestEffort: true }), "get_relay_metrics");
 }
 
+/** A public relay the Speedometer can race, as relay discovery reports it. */
+export interface DiscoveredRelay {
+  url: string;
+  name: string;
+  /** NIP-66 monitors that saw it in the last day; 0 when it came from a fallback list. */
+  monitors: number;
+  rtt_open_ms: number | null;
+  /** One of the Speedometer's verified competitors. */
+  verified: boolean;
+}
+
+export interface RelayDirectory {
+  success: boolean;
+  source: "nip66" | "nostr.watch" | "fallback";
+  monitors_answered: number;
+  discovered: number;
+  fetched_at: number;
+  relays: DiscoveredRelay[];
+  error?: string;
+}
+
+/** Public: race-ready relays from NIP-66 monitors, cached server-side. */
+export async function discoverPublicRelays(): Promise<RelayDirectory> {
+  return refuse(await callTool<RelayDirectory>("discover_public_relays", {}, { bestEffort: true }), "discover_public_relays");
+}
+
+export interface BoardEntry {
+  rank: number;
+  relay_url: string;
+  p50_ms: number;
+  pings: number;
+  submitter_pubkey: string;
+  submitter_npub: string;
+  recorded_at: number;
+}
+
+export interface Leaderboard {
+  success: boolean;
+  size: number;
+  window_days: number;
+  board: BoardEntry[];
+  error?: string;
+}
+
+/** One relay's 100%-delivered race: the round trip of every ping, so the relay can recompute p50. */
+export interface RaceResult {
+  relay_url: string;
+  attempted: number;
+  deliver_ms: number[];
+}
+
+export interface SubmitAnswer extends Leaderboard {
+  /** Each submitted relay's rank on the board now, or null when it did not make the top 5. */
+  ranked: Record<string, number | null>;
+}
+
+/** Public: the top 5 relays by browser-measured round-trip p50 over the last 30 days. */
+export async function getRaceLeaderboard(): Promise<Leaderboard> {
+  return refuse(await callTool<Leaderboard>("get_race_leaderboard", {}, { bestEffort: true }), "get_race_leaderboard");
+}
+
+/** Signed-in: records one race under the patron's proven npub. */
+export async function submitRaceResults(results: RaceResult[]): Promise<SubmitAnswer> {
+  return refuse(await callTool<SubmitAnswer>("submit_race_results", { results }), "submit_race_results");
+}
+
 /** Whole purchase amounts the tool accepts. */
 export function validPurchase(sats: number): boolean {
   return Number.isInteger(sats) && sats >= MIN_PURCHASE_SATS && sats <= MAX_PURCHASE_SATS;

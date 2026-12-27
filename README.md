@@ -31,6 +31,9 @@ constraints) come from `register_standard_tools` in the
 | `performantrelay_unregister_relay_pubkey` | free | Stop billing one of the patron's service keys |
 | `performantrelay_revoke_relay_access` | free | Refuse all writes from the patron and its service keys |
 | `performantrelay_get_relay_metrics` | public | p50/p95 accept latency, uptime, sockets, counters, price and protocol policy |
+| `performantrelay_discover_public_relays` | public | Race-ready public relays for the Speedometer, from NIP-66 relay monitors (nostr.watch, then the verified relays, as fallbacks); cached for 3 hours |
+| `performantrelay_get_race_leaderboard` | public | The Speedometer's top 5 relays by browser-measured round-trip p50 over the last 30 days, best result per relay |
+| `performantrelay_submit_race_results` | free | Record one race's 100%-delivered results under the patron's proven npub (checked and rate-limited by the relay) |
 
 The purchase debits first. If the relay cannot be reached after three attempts,
 the debit is rolled back. Retries reuse one grant id, so a lost reply never

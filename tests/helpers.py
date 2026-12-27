@@ -70,6 +70,9 @@ class FakeRelay:
     children: dict[str, str] = field(default_factory=dict)
     pending: dict[str, int] = field(default_factory=dict)
     calls: list[tuple[str, list[Any]]] = field(default_factory=list)
+    # The Speedometer leaderboard rows leaderboard_top/leaderboard_submit answer with (the Worker owns the rules).
+    board: list[dict[str, Any]] = field(default_factory=list)
+    leaderboard_error: str | None = None
     auth_events: list[dict[str, Any]] = field(default_factory=list)
     # Failure injection: per method, a queue of "drop_before", "drop_after" or an HTTP status.
     faults: dict[str, list[Any]] = field(default_factory=dict)
@@ -164,4 +167,18 @@ class FakeRelay:
                 "accounts": len(self.accounts), "events_billed_flushed": 650,
                 "outstanding_balance_msats": 0, "stored_events": 321,
             }}
+        if method == "leaderboard_top":
+            return {"result": {"board": self.board}}
+        if method == "leaderboard_submit":
+            if self.leaderboard_error:
+                return {"error": self.leaderboard_error}
+            submitter, results = params
+            ranked = {}
+            for r in results:
+                row = {"relay_url": r["relay_url"], "p50_ms": sorted(r["deliver_ms"])[(len(r["deliver_ms"]) + 1) // 2 - 1],
+                       "pings": r["attempted"], "submitter_pubkey": submitter, "recorded_at": now}
+                self.board = sorted([b for b in self.board if b["relay_url"] != row["relay_url"]] + [row], key=lambda b: b["p50_ms"])[:5]
+                ranked[row["relay_url"]] = next((i + 1 for i, b in enumerate(self.board) if b is row), None)
+            self.board = [{**b, "rank": i + 1} for i, b in enumerate(self.board)]
+            return {"result": {"board": self.board, "ranked": ranked}}
         return {"error": f"unsupported method: {method}"}

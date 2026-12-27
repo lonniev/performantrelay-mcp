@@ -194,44 +194,11 @@ def test_nearest_rank_percentile_matches_the_relay_and_console():
     assert race.percentile(list(range(1, 21)), 95) == 19
 
 
-# --- limits ---------------------------------------------------------------
+# --- timing --------------------------------------------------------------
 
 
-class Clock:
-    def __init__(self) -> None:
-        self.now = 1000.0
-
-    def __call__(self) -> float:
-        return self.now
-
-
-def test_each_caller_and_everyone_together_get_a_bounded_number_of_races_an_hour():
-    clock = Clock()
-    limits = race.RaceLimiter(per_caller=2, per_window=3, concurrent=5, window=3600, clock=clock)
-    assert limits.try_start("alice") is None
-    assert limits.try_start("alice") is None
-    refused = limits.try_start("alice")
-    assert refused is not None and refused["error_code"] == "race_rate_limited"
-    assert "2 races per hour per npub" in refused["error"] and refused["retry_after_seconds"] == 3600
-    assert limits.try_start("bob") is None
-    everyone = limits.try_start("carol")
-    assert everyone is not None and "3 races per hour in all" in everyone["error"]
-    clock.now += 3600
-    assert limits.try_start("alice") is None
-
-
-def test_only_so_many_races_run_at_once():
-    limits = race.RaceLimiter(per_caller=10, per_window=10, concurrent=1, clock=Clock())
-    assert limits.try_start("alice") is None
-    busy = limits.try_start("bob")
-    assert busy is not None and busy["retry_after_seconds"] == race.BUSY_RETRY_SECONDS
-    limits.finish()
-    assert limits.try_start("bob") is None
-
-
-def test_the_shipped_limits():
-    assert (race.RACES_PER_CALLER_PER_HOUR, race.RACES_PER_HOUR, race.CONCURRENT_RACES) == (6, 60, 2)
-    # Pre-race steps (two timeouts at most) plus the race deadline stay well under a minute.
+def test_a_race_stays_well_under_a_minute():
+    # Pre-race steps (two timeouts at most) plus the race deadline.
     assert 2 * race.PING_TIMEOUT_SECONDS + race.RACE_DEADLINE_SECONDS <= 40
 
 

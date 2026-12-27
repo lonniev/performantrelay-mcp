@@ -64,8 +64,7 @@ mcp = FastMCP(
         "host (AWS us-east-1): PerformantRelay, always included, against 1 to 5 wss:// relays you "
         "choose (default: the verified three), 5, 10 or 20 scored pings. Connections and one unscored warm-up ping "
         "happen before the timed race. It returns every lane's Connect/Read/Write/Delivery and "
-        "records 100%-delivered lanes on the leaderboard under the caller's proven npub. Free; "
-        "rate-limited.\n"
+        "records 100%-delivered lanes on the leaderboard under the caller's proven npub. Free.\n"
         "performantrelay_get_race_leaderboard is public: the top 5 relays by round-trip p50 over "
         "the last 30 days, from those races.\n\n"
         "## Using the relay\n"
@@ -216,8 +215,7 @@ def _client() -> PerformantRelayClient:
 
 # PerformantRelay is always in the race, so it is never offered as a competitor.
 _discovery = RelayDiscovery(exclude=[DEFAULT_RELAY_URL])
-# Official races: one limiter for the process, one race engine over real WebSockets.
-_race_limiter = race.RaceLimiter()
+# One race engine over real WebSockets.
 _race = race.Race()
 
 
@@ -337,9 +335,8 @@ async def run_race(
     delivered every ping.
 
     Every race is recorded: lanes that delivered every ping go on the
-    leaderboard under your npub. Free. Limits: 6 races an hour per npub, 60 an
-    hour in all, 2 at once. A race takes a few seconds and never more than
-    about 40.
+    leaderboard under your npub. Free. A race takes a few seconds and never
+    more than about 40.
 
     Args:
         relays: 1 to 5 wss:// relay URLs that resolve to public addresses, or
@@ -352,7 +349,6 @@ async def run_race(
         npub=npub,
         relays=relays,
         pings=pings,
-        limiter=_race_limiter,
         runner=_race,
         operator_privkey=runtime._get_nsec_hex(),
     )

@@ -34,7 +34,6 @@ import logging
 import math
 import time
 import uuid
-from collections import deque
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Protocol
@@ -56,14 +55,6 @@ PING_TIMEOUT_SECONDS = 5.0
 #: Once the lanes start, every ping must be sent within this; later ones count as missed.
 #: With the pre-race steps (at most two timeouts) a race stays well under a minute.
 RACE_DEADLINE_SECONDS = 25.0
-
-#: Rate limits, so a race cannot be used as a load generator against public relays.
-RACES_PER_CALLER_PER_HOUR = 6
-RACES_PER_HOUR = 60
-CONCURRENT_RACES = 2
-LIMIT_WINDOW_SECONDS = 3600
-#: What a caller is told to wait when every concurrent slot is busy.
-BUSY_RETRY_SECONDS = 10
 
 logger = logging.getLogger(__name__)
 
@@ -470,67 +461,3 @@ class Race:
             return p.lane
 
         return list(await asyncio.gather(*(lane(p) for p in prepared)))
-
-
-# ---------------------------------------------------------------------------
-# Rate limits
-# ---------------------------------------------------------------------------
-
-
-class RaceLimiter:
-    """Races per caller and in all per rolling hour, and races at once, in this process."""
-
-    def __init__(
-        self,
-        *,
-        per_caller: int = RACES_PER_CALLER_PER_HOUR,
-        per_window: int = RACES_PER_HOUR,
-        concurrent: int = CONCURRENT_RACES,
-        window: float = LIMIT_WINDOW_SECONDS,
-        clock: Clock = time.monotonic,
-    ) -> None:
-        self._per_caller = per_caller
-        self._per_window = per_window
-        self._concurrent = concurrent
-        self._window = window
-        self._clock = clock
-        self._callers: dict[str, deque[float]] = {}
-        self._all: deque[float] = deque()
-        self._running = 0
-
-    def _trim(self, q: deque[float], now: float) -> None:
-        while q and q[0] <= now - self._window:
-            q.popleft()
-
-    def try_start(self, caller: str) -> dict[str, Any] | None:
-        """None when the race may start (and is counted); otherwise the refusal to return."""
-        now = self._clock()
-        self._trim(self._all, now)
-        for key in list(self._callers):
-            self._trim(self._callers[key], now)
-            if not self._callers[key]:
-                del self._callers[key]
-        mine = self._callers.get(caller, deque())
-        if self._running >= self._concurrent:
-            return _limited(f"{self._concurrent} races are already running; try again shortly", BUSY_RETRY_SECONDS)
-        if len(mine) >= self._per_caller:
-            return _limited(f"at most {self._per_caller} races per hour per npub", mine[0] + self._window - now)
-        if len(self._all) >= self._per_window:
-            return _limited(f"at most {self._per_window} races per hour in all", self._all[0] + self._window - now)
-        mine.append(now)
-        self._callers[caller] = mine
-        self._all.append(now)
-        self._running += 1
-        return None
-
-    def finish(self) -> None:
-        self._running = max(0, self._running - 1)
-
-
-def _limited(reason: str, retry_after: float) -> dict[str, Any]:
-    return {
-        "success": False,
-        "error_code": "race_rate_limited",
-        "error": f"rate limited: {reason}",
-        "retry_after_seconds": max(1, math.ceil(retry_after)),
-    }

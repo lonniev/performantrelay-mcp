@@ -9,7 +9,7 @@ import pytest
 from performantrelay_mcp import race, server, service
 from performantrelay_mcp.config import DEFAULT_RELAY_URL
 from performantrelay_mcp.relay_discovery import VERIFIED_RELAYS
-from tests.helpers import FakeNetwork, FakeNostrRelay, new_key, npub_of
+from tests.helpers import FakeNetwork, FakeNostrRelay, npub_of
 from tests.test_tools import ledger  # noqa: F401 - the shared paid_tool ledger fixture
 
 URLS = [DEFAULT_RELAY_URL, *VERIFIED_RELAYS]
@@ -34,7 +34,7 @@ async def test_the_race_tools_take_what_an_agent_needs():
     run = tools["performantrelay_run_race"]
     schema = run.parameters if hasattr(run, "parameters") else run.inputSchema
     assert set(schema.get("properties", {})) == {"relays", "pings", "npub"}
-    assert "6 races an hour per npub" in (run.description or "")
+    assert "per hour" not in (run.description or "")
     board = tools["performantrelay_get_race_leaderboard"]
     schema = board.parameters if hasattr(board, "parameters") else board.inputSchema
     assert schema.get("properties", {}) == {}
@@ -61,10 +61,10 @@ def network(urls=URLS, **overrides: dict) -> FakeNetwork:
     return FakeNetwork(*(FakeNostrRelay(url, **overrides.get(url, {})) for url in urls))
 
 
-async def run(client, patron, operator, net, *, limiter=None, pings=5, relays=None, resolve=public):
+async def run(client, patron, operator, net, *, pings=5, relays=None, resolve=public):
     return await service.run_race(
         client, npub=npub_of(patron), relays=relays, pings=pings, resolve=resolve,
-        limiter=limiter or race.RaceLimiter(), operator_privkey=operator.hex(),
+        operator_privkey=operator.hex(),
         runner=race.Race(connector=net.connect, clock=asyncio.get_running_loop().time, timeout=0.2, deadline_seconds=5),
     )
 
@@ -121,36 +121,30 @@ async def test_a_race_nobody_finished_cleanly_records_nothing(client, relay, pat
 
 
 async def test_a_relay_refusing_the_record_never_spoils_the_race(client, relay, patron, operator):
-    relay.leaderboard_error = "rate limited: at most 12 race submissions per hour per npub"
+    relay.leaderboard_error = "results must list 1 to 6 relay results"
     out = await run(client, patron, operator, network())
     assert out["success"] is True and out["leader"] is not None
-    assert out["leaderboard"]["recorded"] is False and "rate limited" in out["leaderboard"]["reason"]
+    assert out["leaderboard"]["recorded"] is False and "1 to 6" in out["leaderboard"]["reason"]
 
 
-async def test_the_rate_limit_refuses_before_any_socket_opens(client, relay, patron, operator):
-    limiter = race.RaceLimiter(per_caller=1)
+async def test_races_are_not_rate_limited(client, relay, patron, operator):
     net = network()
-    assert (await run(client, patron, operator, net, limiter=limiter))["success"] is True
-    opened = sum(len(r.sockets) for r in net.relays.values())
-    refused = await run(client, patron, operator, net, limiter=limiter)
-    assert refused["success"] is False and refused["error_code"] == "race_rate_limited"
-    assert refused["retry_after_seconds"] > 0
-    assert sum(len(r.sockets) for r in net.relays.values()) == opened
-    # The slot is released after a race, so another caller races.
-    assert (await run(client, new_key(), operator, net, limiter=limiter))["success"] is True
+    for _ in range(8):
+        assert (await run(client, patron, operator, net))["success"] is True
+    assert sum(1 for m, _ in relay.calls if m == "leaderboard_submit") == 8
 
 
 async def test_bad_requests_are_refused_without_racing(client, patron, operator):
     net = network()
     with pytest.raises(service.RelayUsageError, match="proven patron npub"):
-        await service.run_race(client, npub="", relays=None, pings=5, limiter=race.RaceLimiter(),
+        await service.run_race(client, npub="", relays=None, pings=5,
                                runner=race.Race(connector=net.connect), operator_privkey=operator.hex())
     with pytest.raises(service.RelayUsageError, match="pings must be one of 5, 10, 20"):
         await run(client, patron, operator, net, pings=7)
     with pytest.raises(service.RelayUsageError, match="at most 5"):
         await run(client, patron, operator, net, relays=[f"wss://r{i}.example" for i in range(6)])
     with pytest.raises(service.RelayUnavailable, match="operator Nostr key"):
-        await service.run_race(client, npub=npub_of(patron), relays=None, pings=5, limiter=race.RaceLimiter(),
+        await service.run_race(client, npub=npub_of(patron), relays=None, pings=5,
                                runner=race.Race(connector=net.connect), operator_privkey=None)
     assert all(not r.sockets for r in net.relays.values())
 
@@ -160,7 +154,6 @@ async def test_the_tool_races_through_the_paid_tool_gate_under_the_callers_npub(
 ):
     net = network()
     monkeypatch.setattr(server, "_race", race.Race(connector=net.connect, timeout=0.2, deadline_seconds=5))
-    monkeypatch.setattr(server, "_race_limiter", race.RaceLimiter())
     monkeypatch.setattr(server.runtime, "_get_nsec_hex", lambda: operator.hex())
     monkeypatch.setattr(race, "resolve_host", public)
     npub = npub_of(patron)

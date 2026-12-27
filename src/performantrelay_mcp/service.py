@@ -261,7 +261,6 @@ async def run_race(
     npub: str,
     relays: list[str] | None,
     pings: int,
-    limiter: race.RaceLimiter,
     runner: race.Race,
     operator_privkey: str | None,
     resolve: race.Resolver | None = None,
@@ -274,15 +273,9 @@ async def run_race(
         raise RelayUsageError(f"pings must be one of {', '.join(map(str, race.PING_COUNTS))}")
     urls = race.choose_relays(relays)
     await race.require_public(urls, resolve)
-    refusal = limiter.try_start(submitter)
-    if refusal:
-        return refusal
-    try:
-        events, warmup = race.sign_probes(operator_privkey, pings)
-        started_at = datetime.now(UTC)
-        lanes = await runner.run(urls, events, warmup)
-    finally:
-        limiter.finish()
+    events, warmup = race.sign_probes(operator_privkey, pings)
+    started_at = datetime.now(UTC)
+    lanes = await runner.run(urls, events, warmup)
     record = await _record(client, submitter, race.eligible_results(lanes, pings))
     return {
         "success": True,

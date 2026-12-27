@@ -364,21 +364,21 @@ describe("speedometer leaderboard", () => {
   it("keeps the race when the leaderboard refuses to record it", async () => {
     vi.mocked(runRace).mockImplementation(async (relays, pings) => {
       const out = await mcpRace(relays, pings);
-      return { ...out, leaderboard: { ...out.leaderboard, recorded: false, reason: "rate limited: at most 12 race submissions per hour per npub", ranked: {}, board: null } };
+      return { ...out, leaderboard: { ...out.leaderboard, recorded: false, reason: "results must list 1 to 6 relay results", ranked: {}, board: null } };
     });
     show();
     await waitFor(() => expect(runButton()).toBeEnabled());
     fireEvent.click(runButton());
-    expect(await screen.findByTestId("board-status")).toHaveTextContent("Not recorded: rate limited");
+    expect(await screen.findByTestId("board-status")).toHaveTextContent("Not recorded: results must list 1 to 6");
     expect(screen.getByTestId("finish")).toBeInTheDocument();
   });
 
   it("shows the MCP's refusal and leaves the controls ready for another race", async () => {
-    vi.mocked(runRace).mockRejectedValue(new Error("run_race: at most 6 races per hour per npub"));
+    vi.mocked(runRace).mockRejectedValue(new Error("run_race: the operator Nostr key is not configured, so no race can be signed"));
     show();
     await waitFor(() => expect(runButton()).toBeEnabled());
     fireEvent.click(runButton());
-    expect(await screen.findByRole("alert")).toHaveTextContent("at most 6 races per hour");
+    expect(await screen.findByRole("alert")).toHaveTextContent("operator Nostr key is not configured");
     expect(runButton()).toBeEnabled();
   });
 });

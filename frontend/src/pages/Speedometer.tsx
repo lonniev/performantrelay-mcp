@@ -8,6 +8,7 @@ import { defaultSigner, npubToHex, secretKeySigner, type Signer } from "@tollboo
 import { useSession } from "@tollbooth-dpyc/web/react";
 import FieldLabel from "../components/FieldLabel.tsx";
 import LatencyBars, { type BarRow } from "../components/LatencyBars.tsx";
+import NetworkStages from "../components/NetworkStages.tsx";
 import SpeedGauge from "../components/SpeedGauge.tsx";
 import { formatMs } from "../lib/stats.ts";
 import { RELAY_URL, TRANCHES } from "../lib/relay.ts";
@@ -158,88 +159,81 @@ export default function Speedometer() {
     );
   };
 
+  const subjectEntry = live[RELAY_URL];
+  const subjectRun = shown && subjectEntry ? subjectEntry.run : null;
+  const subjectSummary = subjectRun ? summarize(subjectRun) : null;
+  const subjectStage: RaceStage | "waiting" | "idle" = shown ? (subjectEntry?.stage ?? "waiting") : "idle";
+
   return (
-    <div className="page grid gap-4">
-      <div>
-        <h1 className="text-2xl font-semibold">{t("speed.title")}</h1>
-        <p className="mt-1 text-sm text-[var(--tb-muted)]">{t("speed.lead")}</p>
-      </div>
-
-      {session.signedIn && !patronHex && <p className="card p-4 text-sm">{t("speed.needSigner")}</p>}
-      {patronHex && !funded && (
-        <div className="card flex flex-wrap items-center gap-3 p-4 text-sm">
-          <span>{t("speed.needFunding")}</span>
-          <Link to={`/usage?sats=${TRANCHES[0]}`} className="chip chip-accent">
-            {t("speed.fund")}
-          </Link>
+    <div className="page page-cockpit grid gap-3">
+      <section className="card cockpit-bar" data-testid="cockpit-bar">
+        <div className="cockpit-title">
+          <h1 className="text-lg font-semibold leading-tight">{t("speed.title")}</h1>
+          <p className="text-xs text-[var(--tb-muted)]">{t("speed.lead")}</p>
         </div>
-      )}
 
-      <section className="card grid gap-5 p-5">
-        <div className="grid gap-2" data-testid="subject">
+        <div className="cockpit-group" data-testid="subject">
           <FieldLabel label={t("speed.subject")} tip={t("speed.subjectTip")} />
           <div
-            className="flex flex-wrap items-center gap-2 rounded-xl border px-3 py-2"
+            className="cockpit-pill"
             style={{
               borderColor: "var(--tb-accent)",
               background: "color-mix(in srgb, var(--tb-accent) 8%, var(--tb-surface))",
             }}
           >
-            <Gauge size={16} aria-hidden className="text-[var(--tb-accent)]" />
+            <Gauge size={15} aria-hidden className="text-[var(--tb-accent)]" />
             <span className="font-semibold">PerformantRelay</span>
-            <span className="font-mono text-sm text-[var(--tb-muted)]">{host(RELAY_URL)}</span>
-            <span className="status-badge badge-active ml-auto inline-flex items-center gap-1">
+            <span className="hidden font-mono text-xs text-[var(--tb-muted)] 2xl:inline">{host(RELAY_URL)}</span>
+            <span className="status-badge badge-active inline-flex items-center gap-1">
               <Lock size={12} aria-hidden />
               {t("speed.always")}
             </span>
           </div>
         </div>
 
-        <div className="grid gap-2" data-testid="competition">
+        <div className="cockpit-group" data-testid="competition">
           <FieldLabel label={t("speed.competition")} tip={t("speed.competitionTip")} />
-          <div className="flex flex-wrap gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
             {competition.map((url) => (
               <button
                 key={url}
                 type="button"
                 aria-pressed={rivals.includes(url)}
-                className={rivals.includes(url) ? "chip chip-on" : "chip"}
+                className={rivals.includes(url) ? "chip chip-sm chip-on" : "chip chip-sm"}
                 onClick={() => toggle(url)}
                 disabled={busy}
               >
                 {host(url)}
               </button>
             ))}
-          </div>
-          <div className="grid max-w-md gap-1">
-            <FieldLabel htmlFor="custom-relay" label={t("speed.custom")} tip={t("speed.customTip")} />
-            <div className="flex gap-2">
+            <span className="cockpit-add">
+              <FieldLabel htmlFor="custom-relay" label={t("speed.custom")} tip={t("speed.customTip")} />
               <input
                 id="custom-relay"
-                className="field font-mono"
+                className="field field-sm font-mono"
                 placeholder="wss://"
                 spellCheck={false}
                 value={custom}
                 onChange={(e) => setCustom(e.target.value)}
                 onKeyDown={(e) => e.key === "Enter" && addCustom()}
               />
-              <button type="button" className="chip" disabled={!isRelayUrl(custom) || busy} onClick={addCustom}>
+              <button type="button" className="chip chip-sm" disabled={!isRelayUrl(custom) || busy} onClick={addCustom}>
                 {t("speed.add")}
               </button>
-            </div>
+            </span>
           </div>
         </div>
 
-        <div className="grid gap-2">
+        <div className="cockpit-group">
           <FieldLabel label={t("speed.pings")} tip={t("speed.pingsTip")} />
-          <div className="flex flex-wrap gap-2" role="radiogroup" aria-label={t("speed.pings")}>
+          <div className="flex gap-1.5" role="radiogroup" aria-label={t("speed.pings")}>
             {PING_CHOICES.map((n) => (
               <button
                 key={n}
                 type="button"
                 role="radio"
                 aria-checked={pings === n}
-                className={pings === n ? "chip chip-on" : "chip"}
+                className={pings === n ? "chip chip-sm chip-on" : "chip chip-sm"}
                 onClick={() => setPings(n)}
                 disabled={busy}
               >
@@ -249,50 +243,83 @@ export default function Speedometer() {
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3 border-t border-[var(--tb-line)] pt-4">
-          <button type="button" className="chip chip-accent" disabled={!ready} onClick={() => void race()}>
+        <div className="cockpit-run">
+          <button type="button" className="chip chip-sm chip-accent" disabled={!ready} onClick={() => void race()}>
             {phase === "signing" ? t("speed.signing", { count: pings }) : phase === "racing" ? t("speed.running") : t("speed.run")}
           </button>
-          <span className="text-sm text-[var(--tb-muted)]" data-testid="race-plan">
+          <span className="text-xs text-[var(--tb-muted)]" data-testid="race-plan">
             {t("speed.plan", { relays: relayCount, pings })}
           </span>
         </div>
-        {error && <p className="text-sm text-[var(--tb-danger)]" role="alert">{error}</p>}
+        {error && (
+          <p className="basis-full text-sm text-[var(--tb-danger)]" role="alert">
+            {error}
+          </p>
+        )}
       </section>
 
-      {shown && (
-        <section className="card grid gap-5 p-5" data-testid="live-race" data-phase={phase}>
-          <div className="grid gap-3" data-testid="gauges-subject">
-            <h2 className="text-sm font-medium text-[var(--tb-accent)]">{t("speed.subject")}</h2>
-            <div className="grid gap-3 sm:max-w-xs">{subjectUrls.map(gauge)}</div>
-          </div>
-          {rivalUrls.length > 0 && (
-            <div className="grid gap-3" data-testid="gauges-competition">
-              <h2 className="text-sm font-medium text-[var(--tb-muted)]">{t("speed.competition")}</h2>
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">{rivalUrls.map(gauge)}</div>
-            </div>
-          )}
-          <RaceTrack order={order} live={live} total={total} lead={lead} racing={racing} />
-          {finished && <Finish summaries={summaries} lead={lead} />}
-        </section>
+      {session.signedIn && !patronHex && <p className="card p-3 text-sm">{t("speed.needSigner")}</p>}
+      {patronHex && !funded && (
+        <div className="card flex flex-wrap items-center gap-3 p-3 text-sm">
+          <span>{t("speed.needFunding")}</span>
+          <Link to={`/usage?sats=${TRANCHES[0]}`} className="chip chip-accent">
+            {t("speed.fund")}
+          </Link>
+        </div>
       )}
 
-      {finished && (
-        <section className="card grid gap-5 p-5" data-testid="results">
-          <div className="grid gap-5 lg:grid-cols-2">
-            <LatencyBars title={`${t("speed.write")} · p50 / p95`} rows={bars((s) => s.writeP50, (s) => s.writeP95)} />
-            <LatencyBars title={`${t("speed.deliver")} · p50 / p95`} rows={bars((s) => s.deliverP50, (s) => s.deliverP95)} />
-            <LatencyBars title={t("speed.read")} rows={bars((s) => s.readMs)} />
-            <LatencyBars title={t("speed.connect")} rows={bars((s) => s.connectMs)} />
+      <section className="card cockpit-main" data-testid={shown ? "live-race" : "cockpit-preview"} data-phase={phase}>
+        <div className={shown ? "cockpit-top" : "cockpit-top cockpit-top-idle"}>
+        {shown && (
+        <div className="cockpit-hero">
+          {shown && (
+            <div className="grid content-start gap-2" data-testid="gauges-subject">
+              <h2 className="text-xs font-medium uppercase tracking-wide text-[var(--tb-accent)]">{t("speed.subject")}</h2>
+              {subjectUrls.map(gauge)}
+            </div>
+          )}
+          {shown && (
+            <div className="cockpit-right grid content-start gap-3">
+            <div className="cockpit-track grid content-start gap-3">
+              <RaceTrack order={order} live={live} total={total} lead={lead} racing={racing} />
+              {finished && <Finish summaries={summaries} lead={lead} />}
+            </div>
+        {shown && rivalUrls.length > 0 && (
+          <div className="cockpit-rivals-row grid gap-2" data-testid="gauges-competition">
+              <h2 className="text-xs font-medium uppercase tracking-wide text-[var(--tb-muted)]">{t("speed.competition")}</h2>
+            <div className="cockpit-rivals">{rivalUrls.map(gauge)}</div>
           </div>
-          {runs.filter((r) => r.error).map((r) => (
-            <p key={r.url} className="text-sm text-[var(--tb-danger)]">
-              {t("speed.failed", { relay: r.url, error: r.error ?? "" })}
-            </p>
-          ))}
-          <RawPings runs={runs} />
-        </section>
-      )}
+        )}
+            </div>
+          )}
+        </div>
+        )}
+        <div className={shown ? "cockpit-mid" : "cockpit-mid cockpit-mid-idle"}>
+        <NetworkStages stage={subjectStage} run={subjectRun} summary={subjectSummary} />
+        {shown && (
+          <div className="cockpit-lower">
+            <div className="metrics-matrix" data-testid={finished ? "metrics" : "metrics-live"}>
+              <LatencyBars title={`${t("speed.write")} · p50 / p95`} rows={bars((s) => s.writeP50, (s) => s.writeP95)} />
+              <LatencyBars title={`${t("speed.deliver")} · p50 / p95`} rows={bars((s) => s.deliverP50, (s) => s.deliverP95)} />
+              <LatencyBars title={t("speed.read")} rows={bars((s) => s.readMs)} />
+              <LatencyBars title={t("speed.connect")} rows={bars((s) => s.connectMs)} />
+            </div>
+          </div>
+        )}
+        </div>
+        </div>
+
+        {finished && (
+          <div className="grid gap-2" data-testid="results">
+            {runs.filter((r) => r.error).map((r) => (
+              <p key={r.url} className="text-sm text-[var(--tb-danger)]">
+                {t("speed.failed", { relay: r.url, error: r.error ?? "" })}
+              </p>
+            ))}
+            <RawPings runs={runs} />
+          </div>
+        )}
+      </section>
     </div>
   );
 }

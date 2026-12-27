@@ -269,3 +269,77 @@ describe("speedometer live race", () => {
     expect(within(results).getByText("Raw pings")).toBeInTheDocument();
   });
 });
+
+describe("speedometer single-pane cockpit", () => {
+  it("never tells the visitor to open DevTools", async () => {
+    show();
+    expect(document.body.textContent).not.toMatch(/dev\s*tools/i);
+    expect(screen.getByText("Live browser WebSocket benchmark.")).toBeInTheDocument();
+    await waitFor(() => expect(runButton()).toBeEnabled());
+    fireEvent.click(runButton());
+    await screen.findByTestId("finish");
+    expect(document.body.textContent).not.toMatch(/dev\s*tools/i);
+  });
+
+  it("draws the race track and all four network stages before the race", () => {
+    show();
+    const diagram = screen.getByTestId("network-stages");
+    for (const stage of ["connect", "write", "delivery", "read"]) {
+      const node = within(diagram).getByTestId(`stage-${stage}`);
+      expect(node).toHaveAttribute("data-state", "idle");
+      expect(within(node).getByTestId(`stage-${stage}-ms`)).toHaveTextContent("—");
+    }
+    expect(within(diagram).getByTestId("stage-connect")).toHaveTextContent("1 · Connect");
+    expect(within(diagram).getByTestId("stage-write")).toHaveTextContent("EVENT → OK");
+    expect(within(diagram).getByTestId("stage-delivery")).toHaveTextContent("3 · Delivery");
+    expect(within(diagram).getByTestId("stage-read")).toHaveTextContent("REQ → EOSE");
+    expect(within(diagram).getByTestId("node-publisher")).toHaveTextContent("Publisher WS");
+    expect(within(diagram).getByTestId("node-subscriber")).toHaveTextContent("Subscriber WS");
+    expect(within(diagram).getByTestId("node-relay")).toHaveTextContent("Relay");
+  });
+
+  it("lights the active stage while racing and shows PerformantRelay's live stage timings", async () => {
+    let release = () => {};
+    gate.hold = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    show();
+    await waitFor(() => expect(runButton()).toBeEnabled());
+    fireEvent.click(runButton());
+
+    const diagram = screen.getByTestId("network-stages");
+    await waitFor(() => expect(diagram).toHaveAttribute("data-race-stage", "ping"));
+    expect(within(diagram).getByTestId("stage-write")).toHaveAttribute("data-state", "active");
+    expect(within(diagram).getByTestId("stage-delivery")).toHaveAttribute("data-state", "active");
+    expect(within(diagram).getByTestId("stage-connect")).toHaveAttribute("data-state", "done");
+    expect(within(diagram).getByTestId("stage-read")).toHaveAttribute("data-state", "done");
+    // Mid-race: connect, read and the write p50 so far are already on the diagram.
+    expect(within(diagram).getByTestId("stage-connect-ms")).toHaveTextContent("1.0 ms");
+    expect(within(diagram).getByTestId("stage-read-ms")).toHaveTextContent("1.0 ms");
+    expect(within(diagram).getByTestId("stage-write-ms")).toHaveTextContent("124 ms");
+    expect(within(diagram).getByTestId("stage-delivery-ms")).toHaveTextContent("180 ms");
+    // The hero dial sits beside the diagram, with the public competition on the other side.
+    const hero = screen.getByTestId("gauges-subject");
+    expect(within(hero).getByTestId("gauge-performant.tollbooth-dpyc.org")).toBeInTheDocument();
+    expect(within(screen.getByTestId("gauges-competition")).getAllByTestId(/^gauge-/)).toHaveLength(3);
+    // Live metrics fill the lower grid while the race is still underway.
+    expect(screen.getByTestId("metrics-live")).toBeInTheDocument();
+
+    release();
+    await screen.findByTestId("finish");
+    expect(diagram).toHaveAttribute("data-race-stage", "done");
+    for (const stage of ["connect", "write", "delivery", "read"]) {
+      expect(within(diagram).getByTestId(`stage-${stage}`)).toHaveAttribute("data-state", "done");
+    }
+    expect(within(diagram).getByTestId("stage-write-ms")).toHaveTextContent("124 ms");
+    expect(screen.getByTestId("results")).toBeInTheDocument();
+    expect(screen.queryByTestId("metrics-live")).toBeNull();
+  });
+
+  it("uses the wide cockpit container rather than the narrow page column", () => {
+    const { container } = show();
+    expect(container.querySelector(".page-cockpit")).not.toBeNull();
+    expect(screen.getByTestId("cockpit-bar")).toContainElement(runButton());
+    expect(screen.getByTestId("cockpit-bar")).toContainElement(screen.getByTestId("race-plan"));
+  });
+});

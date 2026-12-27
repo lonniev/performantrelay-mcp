@@ -1,6 +1,6 @@
 /**
  * A head-to-head race between relays, run from this browser over real
- * WebSockets. Every figure is a round trip the visitor can watch in DevTools:
+ * WebSockets. Every figure is a round trip:
  *
  *   connect   socket open
  *   read      REQ → EOSE on a fresh subscription

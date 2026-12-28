@@ -47,6 +47,7 @@ async def test_leaderboard_is_public_and_names_each_requester(installed_client, 
     assert out == {
         "success": True, "size": 5, "window_days": 30,
         "board": [{**relay.board[0], "submitter_npub": npub_of(patron)}],
+        "latest_race": None,
     }
 
 
@@ -117,7 +118,10 @@ async def test_a_race_nobody_finished_cleanly_records_nothing(client, relay, pat
     assert out["success"] is True and out["leader"] is None
     assert out["leaderboard"] == {"size": 5, "window_days": 30, "recorded": False, "ranked": {}, "board": None,
                                   "reason": "no relay delivered every ping, so nothing was recorded"}
-    assert not any(m == "leaderboard_submit" for m, _ in relay.calls)
+    submits = [params for m, params in relay.calls if m == "leaderboard_submit"]
+    # Nothing goes on the leaderboard, but the race is still kept as the latest race.
+    assert [params[1] for params in submits] == [[]]
+    assert submits[0][2]["race_id"] == out["race_id"] and submits[0][2]["leader"] is None
 
 
 async def test_a_relay_refusing_the_record_never_spoils_the_race(client, relay, patron, operator):
@@ -161,3 +165,28 @@ async def test_the_tool_races_through_the_paid_tool_gate_under_the_callers_npub(
     assert out["success"] is True
     assert ledger["debits"] == [(server.RUN_RACE_UUID, npub, 0)]
     assert relay.calls[-1][0] == "leaderboard_submit"
+
+
+async def test_every_race_is_kept_whole_as_the_latest_race(installed_client, client, relay, patron, operator):
+    out = await run(client, patron, operator, network())
+    method, params = relay.calls[-1]
+    assert method == "leaderboard_submit" and len(params) == 3
+    assert params[2] == {k: out[k] for k in ("race_id", "started_at", "pings", "leader", "relays")}
+    assert relay.latest_race == params[2]
+    board = await server.get_race_leaderboard()
+    assert board["latest_race"] == params[2]
+
+
+async def test_leaderboard_from_a_relay_without_latest_race_answers_none(installed_client, relay, patron):
+    relay.board = []
+    original = relay.dispatch
+
+    def old_relay(method, params):
+        out = original(method, params)
+        if method == "leaderboard_top":
+            out["result"].pop("latest_race", None)
+        return out
+
+    relay.dispatch = old_relay
+    out = await server.get_race_leaderboard()
+    assert out["success"] is True and out["latest_race"] is None

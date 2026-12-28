@@ -11,6 +11,7 @@ import FieldLabel from "./FieldLabel.tsx";
 import { NostrWatchCredit } from "./NostrWatchLink.tsx";
 import { PICK_COUNT, removePick, setCustom, togglePick, type CustomRefusal, type Picks } from "../lib/competitors.ts";
 import type { DiscoveredRelay, RelayDirectory } from "../lib/relay.ts";
+import { relayCountry } from "../lib/relayGeo.ts";
 import { useT, type MessageKey } from "../i18n/index.ts";
 
 const host = (url: string) => url.replace(/^wss:\/\//, "");
@@ -81,7 +82,7 @@ export default function RelayPicker({
   return (
     <div className="cockpit-group relay-picker" data-testid="competition">
       <FieldLabel label={t("speed.competition")} tip={t("speed.competitionTip")} />
-      <div className="flex flex-wrap items-center gap-1.5">
+      <div className="flex flex-wrap items-start gap-1.5">
         {Array.from({ length: PICK_COUNT }, (_, i) => {
           const url = picks.relays[i];
           if (!url) {
@@ -100,19 +101,27 @@ export default function RelayPicker({
             );
           }
           const mine = url === picks.custom;
+          const geo = relayCountry(url, relays);
           return (
-            <span key={url} className="chip chip-sm chip-on pick-slot" data-testid="pick" data-custom={mine} title={url}>
-              {mine && <UserRound size={12} aria-label={t("speed.yours")} />}
-              <span className="pick-host">{host(url)}</span>
-              <button
-                type="button"
-                className="pick-remove"
-                aria-label={t("speed.remove", { relay: host(url) })}
-                onClick={() => onChange(removePick(picks, url))}
-                disabled={disabled}
-              >
-                <X size={12} aria-hidden />
-              </button>
+            <span key={url} className="pick-stack">
+              <span className="chip chip-sm chip-on pick-slot" data-testid="pick" data-custom={mine} title={url}>
+                {mine && <UserRound size={12} aria-label={t("speed.yours")} />}
+                <span className="pick-host">{host(url)}</span>
+                <button
+                  type="button"
+                  className="pick-remove"
+                  aria-label={t("speed.remove", { relay: host(url) })}
+                  onClick={() => onChange(removePick(picks, url))}
+                  disabled={disabled}
+                >
+                  <X size={12} aria-hidden />
+                </button>
+              </span>
+              {geo && (
+                <span className="pick-geo" data-testid="pick-geo">
+                  {geo}
+                </span>
+              )}
             </span>
           );
         })}

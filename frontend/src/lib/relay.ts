@@ -120,6 +120,8 @@ export interface DiscoveredRelay {
   /** NIP-66 monitors that saw it in the last day; 0 when it came from a fallback list. */
   monitors: number;
   rtt_open_ms: number | null;
+  /** ISO 3166-1 alpha-2 country a NIP-66 monitor placed the relay in; null or absent when none did. */
+  country?: string | null;
   /** One of the Speedometer's verified competitors. */
   verified: boolean;
 }
@@ -155,7 +157,19 @@ export interface Leaderboard {
   size: number;
   window_days: number;
   board: BoardEntry[];
+  /** The most recent race, as run_race returned it; null or absent until one is stored. */
+  latest_race?: LatestRace | null;
   error?: string;
+}
+
+/** A finished race as run_race returned it, without its leaderboard record. */
+export interface LatestRace {
+  race_id: string;
+  /** ISO 8601, UTC. */
+  started_at: string;
+  pings: number;
+  leader: string | null;
+  relays: RaceLane[];
 }
 
 /** Public: the top 5 relays by round-trip p50 over the last 30 days, from races the MCP ran. */

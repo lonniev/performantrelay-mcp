@@ -99,6 +99,16 @@ def _name(content: Any) -> str:
     return name.strip()[:60] if isinstance(name, str) else ""
 
 
+def _country(tags: Iterable[Any]) -> str | None:
+    """The relay's ISO 3166-1 alpha-2 country, from the monitor's countryCode label, if it has one."""
+    for t in tags:
+        if isinstance(t, list) and len(t) > 2 and t[0] == "l" and t[2] == "countryCode" and isinstance(t[1], str):
+            code = t[1].strip().upper()
+            if len(code) == 2 and code.isascii() and code.isalpha():
+                return code
+    return None
+
+
 def race_ready(event: dict[str, Any]) -> bool:
     """False when the monitor says this relay cannot take a browser's kind-24133 pings."""
     tags = event.get("tags") or []
@@ -120,6 +130,7 @@ class _Seen:
     name: str = ""
     monitors: set[str] = field(default_factory=set)
     rtt_open: list[int] = field(default_factory=list)
+    country: str | None = None
     refused: bool = False
 
 
@@ -147,6 +158,7 @@ def relays_from_nip66(events: Iterable[dict[str, Any]], *, now: int, exclude: It
             continue
         entry.monitors.add(str(event.get("pubkey") or ""))
         entry.name = entry.name or _name(event.get("content"))
+        entry.country = entry.country or _country(tags)
         for rtt in _tag_values(tags, "rtt-open"):
             if rtt.isdigit():
                 entry.rtt_open.append(int(rtt))
@@ -158,6 +170,7 @@ def relays_from_nip66(events: Iterable[dict[str, Any]], *, now: int, exclude: It
             "name": s.name,
             "monitors": len(s.monitors),
             "rtt_open_ms": int(statistics.median(s.rtt_open)) if s.rtt_open else None,
+            "country": s.country,
         }
         for s in ready
     ]
@@ -171,14 +184,14 @@ def relays_from_nostr_watch(payload: Any, *, exclude: Iterable[str] = ()) -> lis
     for value in raw if isinstance(raw, list) else []:
         url = normalize_relay_url(value)
         if url and url not in skip and raceable_host(url) and all(r["url"] != url for r in out):
-            out.append({"url": url, "name": "", "monitors": 0, "rtt_open_ms": None})
+            out.append({"url": url, "name": "", "monitors": 0, "rtt_open_ms": None, "country": None})
     return out
 
 
 def with_verified(relays: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """The verified competitors first (flagged), then the discovered rest, capped at MAX_RELAYS."""
     by_url = {r["url"]: r for r in relays}
-    head = [{**by_url.get(u, {"url": u, "name": "", "monitors": 0, "rtt_open_ms": None}), "verified": True} for u in VERIFIED_RELAYS]
+    head = [{**by_url.get(u, {"url": u, "name": "", "monitors": 0, "rtt_open_ms": None, "country": None}), "verified": True} for u in VERIFIED_RELAYS]
     tail = [{**r, "verified": False} for r in relays if r["url"] not in VERIFIED_RELAYS]
     return (head + tail)[:MAX_RELAYS]
 

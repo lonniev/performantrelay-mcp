@@ -2,13 +2,15 @@
  * The Speedometer: PerformantRelay against the relays the visitor picks. The
  * race runs on the MCP (performantrelay_run_race), the same tool an agent
  * calls, and every race is recorded on the leaderboard; the console replays
- * the result on the Race Track.
+ * the result on the Race Track. On load, the most recent race the MCP ran is
+ * shown as it finished, with the time it ran.
  */
 
 import { useState } from "react";
-import { Eye, Flag, Gauge, Lock, Trophy } from "lucide-react";
+import { Flag, Gauge, Lock, Trophy } from "lucide-react";
+import { formatDateTime } from "@tollbooth-dpyc/web";
 import { ProofRequiredError } from "@tollbooth-dpyc/web";
-import { tourTarget, useSession, useTour } from "@tollbooth-dpyc/web/react";
+import { tourTarget, useSession, useTimezone, useTour } from "@tollbooth-dpyc/web/react";
 import FieldLabel from "../components/FieldLabel.tsx";
 import Leaderboard from "../components/Leaderboard.tsx";
 import LatencyBars, { type BarRow } from "../components/LatencyBars.tsx";
@@ -20,7 +22,9 @@ import { laneRun, replayRace } from "../lib/raceReplay.ts";
 import { formatMs } from "../lib/stats.ts";
 import { loadPicks, PICK_COUNT, savePicks, type Picks } from "../lib/competitors.ts";
 import { listedOnNostrWatch } from "../lib/nostrWatch.ts";
-import { RELAY_URL, runRace, type DiscoveredRelay, type RaceResult } from "../lib/relay.ts";
+import { relayCountry } from "../lib/relayGeo.ts";
+import { RELAY_URL, runRace, type DiscoveredRelay, type RaceLane, type RaceResult } from "../lib/relay.ts";
+import { DATE_TIME } from "../lib/dates.ts";
 import {
   DEFAULT_PINGS,
   PING_COUNTS,
@@ -43,34 +47,26 @@ interface LiveRelay {
 }
 
 /** The verified competitors, listed while relay discovery is loading or unavailable. */
-const VERIFIED: DiscoveredRelay[] = PUBLIC_RELAYS.map((url) => ({ url, name: "", monitors: 0, rtt_open_ms: null, verified: true }));
+const VERIFIED: DiscoveredRelay[] = PUBLIC_RELAYS.map((url) => ({ url, name: "", monitors: 0, rtt_open_ms: null, country: null, verified: true }));
 
 const emptyRun = (url: string): RelayRun => ({ url, connectMs: null, readMs: null, pings: [], error: null });
 
-/**
- * Example timings for the ghosted sample preview shown before a live race.
- * Illustrative only: never mixed into a live race.
- */
-const SAMPLE_TIMINGS: Record<string, { connect: number; read: number; write: number; deliver: number }> = {
-  [RELAY_URL]: { connect: 46, read: 38, write: 104, deliver: 162 },
-  "wss://relay.snort.social": { connect: 188, read: 121, write: 176, deliver: 298 },
-  "wss://offchain.pub": { connect: 236, read: 149, write: 193, deliver: 341 },
-  "wss://relay.primal.net": { connect: 164, read: 112, write: 158, deliver: 271 },
-};
-const SAMPLE_JITTER = [-9, 5, 0, 7, -3, 11, -6, 2, 8, -4, 3, -7, 6, -1, 10, -5, 4, -8, 1, 9];
+/** A finished race kept on screen: the most recent one loaded with the leaderboard, or the one just run. */
+interface ShownRace {
+  runs: RelayRun[];
+  pings: number;
+  /** ISO 8601, UTC: when the race started. */
+  startedAt: string;
+}
 
-export function sampleRun(url: string, pings: number): RelayRun {
-  const base = SAMPLE_TIMINGS[url] ?? { connect: 210, read: 135, write: 182, deliver: 315 };
-  return {
-    url,
-    connectMs: base.connect,
-    readMs: base.read,
-    error: null,
-    pings: Array.from({ length: pings }, (_, i) => {
-      const d = SAMPLE_JITTER[i % SAMPLE_JITTER.length];
-      return { n: i + 1, writeMs: base.write + d, deliverMs: base.deliver + d, ok: true, message: "" };
-    }),
-  };
+/** The stored latest race, when it has the shape run_race returns; anything else is ignored. */
+export function storedRace(value: unknown): ShownRace | null {
+  if (!value || typeof value !== "object") return null;
+  const r = value as { started_at?: unknown; pings?: unknown; relays?: unknown };
+  if (typeof r.started_at !== "string" || typeof r.pings !== "number" || !Array.isArray(r.relays) || r.relays.length === 0) return null;
+  const lanes = r.relays as Partial<RaceLane>[];
+  if (!lanes.every((l) => l && typeof l.url === "string" && Array.isArray(l.pings))) return null;
+  return { runs: (lanes as RaceLane[]).map(laneRun), pings: r.pings, startedAt: r.started_at };
 }
 
 /** The latency a ping is judged by on the dial: delivery when it arrived, else the write. */
@@ -83,12 +79,14 @@ export default function Speedometer() {
   const directory = usePublicRelays();
   const discovered = directory.data?.relays.length ? directory.data.relays : VERIFIED;
   const leaderboard = useRaceLeaderboard();
+  const [, zone] = useTimezone();
   const [picks, setPicksState] = useState<Picks>(loadPicks);
   const setPicks = (next: Picks) => {
     setPicksState(next);
     savePicks(next);
   };
   const rivals = picks.relays;
+  const subjectGeo = relayCountry(RELAY_URL, discovered);
   /** One line about how the last race went onto the leaderboard. */
   const [boardStatus, setBoardStatus] = useState<string | null>(null);
   const [pings, setPings] = useState<number>(DEFAULT_PINGS);
@@ -100,11 +98,12 @@ export default function Speedometer() {
   const [error, setError] = useState<string | null>(null);
   /** A relay the visitor clicked to inspect; null means follow the default (PerformantRelay, or the winner once finished). */
   const [selectedRelayUrl, setSelectedRelayUrl] = useState<string | null>(null);
+  /** The race just run here, once its replay has finished; until then the loaded latest race shows. */
+  const [ranHere, setRanHere] = useState<ShownRace | null>(null);
 
   const racing = phase === "running" || phase === "racing";
   const picked = rivals.length === PICK_COUNT;
   const ready = session.signedIn && !racing && picked;
-  const relayCount = 1 + rivals.length;
 
   /** How the race went onto the leaderboard, in one line. */
   const recordedStatus = (out: RaceResult): string => {
@@ -135,6 +134,7 @@ export default function Speedometer() {
       setTotal(out.pings);
       setPhase("racing");
       await replayRace(runs, (url, run, stage) => setLive((prev) => ({ ...prev, [url]: { run, stage } })));
+      setRanHere({ runs, pings: out.pings, startedAt: out.started_at });
       setPhase("done");
       setBoardStatus(recordedStatus(out));
       void leaderboard.refresh();
@@ -146,34 +146,33 @@ export default function Speedometer() {
     }
   };
 
-  const finished = phase === "done";
-  /** Before any live race (and again only if a race fails to start), show a ghosted sample of the finished cockpit. */
-  const preview = phase === "idle";
+  /** The finished race on screen while idle: the one run here, else the most recent one stored on the relay. */
+  const loaded = ranHere ?? storedRace(leaderboard.data?.latest_race);
+  const showingLoaded = phase === "idle" && loaded !== null;
+  const finished = phase === "done" || showingLoaded;
   const liveShown = order.length > 0 && phase !== "idle";
-  const shown = preview || liveShown;
-  const previewOrder = [RELAY_URL, ...rivals];
-  const previewLive: Record<string, LiveRelay> = preview
-    ? Object.fromEntries(previewOrder.map((u) => [u, { run: sampleRun(u, pings), stage: "done" as const }]))
+  const shown = showingLoaded || liveShown;
+  const loadedLive: Record<string, LiveRelay> = showingLoaded && loaded
+    ? Object.fromEntries(loaded.runs.map((run) => [run.url, { run, stage: run.notStarted ? ("not-started" as const) : ("done" as const) }]))
     : {};
-  const viewOrder = preview ? previewOrder : order;
-  const viewLive = preview ? previewLive : live;
-  const viewTotal = preview ? pings : total;
+  const viewOrder = showingLoaded && loaded ? loaded.runs.map((run) => run.url) : order;
+  const viewLive = showingLoaded ? loadedLive : live;
+  const viewTotal = showingLoaded && loaded ? loaded.pings : total;
+  const startedAt = showingLoaded && loaded ? loaded.startedAt : ranHere?.startedAt ?? null;
   const runs = viewOrder.map((u) => viewLive[u]?.run ?? emptyRun(u));
   const summaries = runs.map(summarize);
   // Reliability first: a relay that missed any ping can never lead or win. Among relays that delivered
   // every ping, the lowest full round-trip p50 (publish -> subscriber) leads; ties go to the lowest total.
   const entries = viewOrder.map((u) => ({
     run: viewLive[u]?.run ?? emptyRun(u),
-    done: preview || viewLive[u]?.stage === "done",
+    done: showingLoaded || viewLive[u]?.stage === "done",
   }));
-  const lead = raceLeader(entries, viewTotal, finished || preview);
+  const lead = raceLeader(entries, viewTotal, finished);
   const track = raceTrack(entries, viewTotal);
   // Default: PerformantRelay during a race; the round-trip winner once finished (PerformantRelay if none delivered).
-  const defaultSelection = finished || preview ? (lead ?? RELAY_URL) : RELAY_URL;
+  const defaultSelection = finished ? (lead ?? RELAY_URL) : RELAY_URL;
   const selected =
-    !preview && selectedRelayUrl !== null && liveShown && order.includes(selectedRelayUrl)
-      ? selectedRelayUrl
-      : defaultSelection;
+    selectedRelayUrl !== null && shown && viewOrder.includes(selectedRelayUrl) ? selectedRelayUrl : defaultSelection;
   const selectRelay = (url: string) => setSelectedRelayUrl(url);
   const bars = (p50: (s: RelaySummary) => number | null, p95?: (s: RelaySummary) => number | null): BarRow[] =>
     summaries.map((s) => ({ url: s.url, p50: p50(s), p95: p95?.(s), lead: s.url === lead, selected: s.url === selected }));
@@ -204,13 +203,13 @@ export default function Speedometer() {
         error={stage === "done" ? run.error : null}
         leader={url === lead}
         selected={url === selected}
-        onSelect={preview ? undefined : () => selectRelay(url)}
+        onSelect={() => selectRelay(url)}
       />
     );
   };
 
   const selectedEntry = shown ? viewLive[selected] : undefined;
-  const diagramDone = finished || preview;
+  const diagramDone = finished;
   const selectedRun = selectedEntry ? selectedEntry.run : null;
   const selectedSummary = selectedRun ? summarize(selectedRun) : null;
   const selectedStage: RaceStage | "waiting" | "idle" = shown ? (selectedEntry?.stage ?? "waiting") : "idle";
@@ -225,20 +224,27 @@ export default function Speedometer() {
 
         <div className="cockpit-group" data-testid="subject">
           <FieldLabel label={t("speed.subject")} tip={t("speed.subjectTip")} />
-          <div
-            className="cockpit-pill"
-            style={{
-              borderColor: "var(--tb-accent)",
-              background: "color-mix(in srgb, var(--tb-accent) 8%, var(--tb-surface))",
-            }}
-          >
-            <Gauge size={15} aria-hidden className="text-[var(--tb-accent)]" />
-            <span className="font-semibold">PerformantRelay</span>
-            <span className="hidden font-mono text-xs text-[var(--tb-muted)] 2xl:inline">{host(RELAY_URL)}</span>
-            <span className="status-badge badge-active inline-flex items-center gap-1" title={t("speed.always")}>
-              <Lock size={12} aria-hidden />
-              <span className="hidden 2xl:inline">{t("speed.always")}</span>
-            </span>
+          <div className="pick-stack">
+            <div
+              className="cockpit-pill"
+              style={{
+                borderColor: "var(--tb-accent)",
+                background: "color-mix(in srgb, var(--tb-accent) 8%, var(--tb-surface))",
+              }}
+            >
+              <Gauge size={15} aria-hidden className="text-[var(--tb-accent)]" />
+              <span className="font-semibold">PerformantRelay</span>
+              <span className="hidden font-mono text-xs text-[var(--tb-muted)] 2xl:inline">{host(RELAY_URL)}</span>
+              <span className="status-badge badge-active inline-flex items-center gap-1" title={t("speed.always")}>
+                <Lock size={12} aria-hidden />
+                <span className="hidden 2xl:inline">{t("speed.always")}</span>
+              </span>
+            </div>
+            {subjectGeo && (
+              <span className="pick-geo" data-testid="pick-geo">
+                {subjectGeo}
+              </span>
+            )}
           </div>
         </div>
 
@@ -271,6 +277,11 @@ export default function Speedometer() {
         </div>
 
         <div className="cockpit-run">
+          {!picked && (
+            <span className="text-xs text-[var(--tb-muted)]" data-testid="race-plan">
+              {t("speed.needThree", { count: PICK_COUNT })}
+            </span>
+          )}
           <button
             type="button"
             {...tourTarget("speedometer.run")}
@@ -279,12 +290,9 @@ export default function Speedometer() {
             title={t("speed.runTip")}
             onClick={() => void race()}
           >
-            <Trophy size={13} aria-hidden />
+            <Flag size={14} aria-hidden />
             {phase === "running" ? t("speed.running") : t("speed.run")}
           </button>
-          <span className="text-xs text-[var(--tb-muted)]" data-testid="race-plan">
-            {picked ? t("speed.plan", { relays: relayCount, pings }) : t("speed.needThree", { count: PICK_COUNT })}
-          </span>
         </div>
         <Leaderboard
           board={leaderboard.data?.board ?? null}
@@ -300,23 +308,17 @@ export default function Speedometer() {
         )}
       </section>
 
-      {preview && (
-        <section className="card sample-banner" data-testid="sample-preview-banner" role="note">
-          <span className="sample-badge">
-            <Eye size={14} aria-hidden />
-            {t("speed.sampleBadge")}
-          </span>
-          <p className="text-sm">{t("speed.sampleSays")}</p>
-        </section>
-      )}
-
       <section
-        className={preview ? "card cockpit-main sample-ghost" : "card cockpit-main"}
-        data-testid={preview ? "sample-preview" : "live-race"}
-        data-phase={phase}
-        inert={preview || undefined}
-        aria-hidden={preview || undefined}
+        className="card cockpit-main"
+        data-testid="live-race"
+        data-phase={showingLoaded ? "done" : phase}
+        data-source={finished ? (showingLoaded && !ranHere ? "latest" : "ran-here") : undefined}
       >
+        {finished && startedAt && (
+          <p className="race-when" data-testid="race-when">
+            {t("speed.ranAt", { when: formatDateTime(startedAt, zone, DATE_TIME) })}
+          </p>
+        )}
         <div className="cockpit-top">
         {shown && (
         <div className="cockpit-hero">
@@ -336,7 +338,7 @@ export default function Speedometer() {
                 lead={lead}
                 racing={racing}
                 selected={selected}
-                onSelect={preview ? undefined : selectRelay}
+                onSelect={selectRelay}
                 listed={(url) => listedOnNostrWatch(url, discovered, picks.custom)}
               />
               {diagramDone && <Finish summaries={summaries} lead={lead} />}
@@ -361,7 +363,7 @@ export default function Speedometer() {
         />
         {shown && (
           <div className="cockpit-lower">
-            <div className="metrics-matrix" data-testid={preview ? "metrics-sample" : finished ? "metrics" : "metrics-live"}>
+            <div className="metrics-matrix" data-testid={finished ? "metrics" : "metrics-live"}>
               <LatencyBars title={`${t("speed.write")} · p50 / p95`} rows={bars((s) => s.writeP50, (s) => s.writeP95)} />
               <LatencyBars title={`${t("speed.deliver")} · p50 / p95`} rows={bars((s) => s.deliverP50, (s) => s.deliverP95)} />
               <LatencyBars title={t("speed.read")} rows={bars((s) => s.readMs)} />
@@ -371,6 +373,12 @@ export default function Speedometer() {
         )}
         </div>
         </div>
+
+        {!shown && (
+          <p className="race-empty text-sm text-[var(--tb-muted)]" data-testid="race-empty">
+            {leaderboard.loading ? t("speed.loadingRace") : t("speed.noRaceYet")}
+          </p>
+        )}
 
         {finished && (
           <div className="grid gap-2" data-testid="results">
@@ -411,7 +419,6 @@ function RaceTrack({
   lead: string | null;
   racing: boolean;
   selected: string;
-  /** Omitted in the sample preview, where lanes are not clickable. */
   onSelect?: (url: string) => void;
   /** Whether nostr.watch is likely to list the relay, which sets its icon's strength. */
   listed: (url: string) => boolean;

@@ -173,7 +173,6 @@ const words: Translation = {
   "speed.discovering": "公開リレーを検出中…",
   "board.title": "トップ {{count}} · 過去 30 日",
   "board.titleEmpty": "リーダーボード · 過去 30 日",
-  "board.where": "レースは AWS us-east-1（バージニア）から実行",
   "board.tip": "過去 30 日間の往復 p50 で最速のリレー（リレーごとの最高記録）。すべてのレースは MCP が 1 つのホストから実行するため、誰もが同じ数値を見ます。すべての ping を届けたリレーだけが対象で、p50 は各 ping から再計算されます。古い結果は消え、それ以外は保存しません。",
   "board.empty": "過去 30 日間のレースはまだありません — 走らせましょう",
   "board.unavailable": "現在リーダーボードを利用できません",
@@ -186,12 +185,11 @@ const words: Translation = {
   "watch.credit": "リレー探索を支える NIP-66 データ（接続と読み取りの往復時間、稼働率、世界各地の 9 つのモニターによる計測）を提供する公開リレーモニター nostr.watch に感謝します。",
   "watch.open": "{{relay}} を nostr.watch で開く",
   "watch.unlisted": "{{relay}}: nostr.watch にはまだ掲載されていません",
-  "speed.plan": "リレー: {{relays}} · Ping: {{pings}}",
   "speed.relays": "リレー",
   "speed.relaysTip": "PerformantRelay は常に参加します。競わせる公開リレーを選んでください。",
   "speed.pings": "Ping 数",
   "speed.pingsTip": "各 ping は MCP が自身の鍵で署名する一時的な NIP-46 イベントです。PerformantRelay は誰にも課金せずに受け付けます。",
-  "speed.run": "レースを開始",
+  "speed.run": "レース！",
   "speed.runTip": "MCP はまずすべてのリレーに接続し、AWS us-east-1（バージニア）から一斉にレースします。すべてのレースはリーダーボードに記録されます。",
   "speed.signInToRace": "新しいレースを実行するには、Patron npub でサインインしてください。",
   "speed.running": "MCP がレース中…",
@@ -513,8 +511,9 @@ const words: Translation = {
   "profile.balances": "あなたの残高",
   "profile.relayBudgetLink": "利用状況を見てトランシェを購入",
   "profile.creditsLink": "クレジットを開く",
-  "speed.sampleBadge": "サンプルプレビュー",
-  "speed.sampleSays": "これは例のタイミングで、測定値ではありません。レースを開始して測定しましょう。",
+  "speed.ranAt": "{{when}} に実行",
+  "speed.noRaceYet": "まだ表示できるレースはありません。「レース！」を押して実行してください。",
+  "speed.loadingRace": "最新のレースを読み込み中…",
 };
 
 export default words;

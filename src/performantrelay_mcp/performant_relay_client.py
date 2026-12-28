@@ -148,8 +148,14 @@ class PerformantRelayClient:
     async def relay_metrics(self) -> dict[str, Any]:
         return await self.call("relay_metrics", [])
 
-    async def leaderboard_submit(self, submitter_hex: str, results: list[Any]) -> dict[str, Any]:
-        return await self.call("leaderboard_submit", [submitter_hex, results])
+    async def leaderboard_submit(
+        self, submitter_hex: str, results: list[Any], snapshot: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
+        """Record eligible results; with ``snapshot``, the relay also keeps the race as its latest race."""
+        params: list[Any] = [submitter_hex, results]
+        if snapshot is not None:
+            params.append(snapshot)
+        return await self.call("leaderboard_submit", params)
 
     async def leaderboard_top(self) -> dict[str, Any]:
         return await self.call("leaderboard_top", [])

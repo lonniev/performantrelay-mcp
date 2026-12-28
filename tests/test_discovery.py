@@ -54,9 +54,9 @@ def test_nip66_keeps_fresh_race_ready_relays_most_watched_first():
     ]
     out = rd.relays_from_nip66(events, now=NOW, exclude=["wss://performant.tollbooth-dpyc.org"])
     assert out == [
-        {"url": "wss://busy.example", "name": "Busy", "monitors": 2, "rtt_open_ms": 250},
-        {"url": "wss://quick.example", "name": "", "monitors": 1, "rtt_open_ms": 50},
-        {"url": "wss://slow.example", "name": "", "monitors": 1, "rtt_open_ms": 900},
+        {"url": "wss://busy.example", "name": "Busy", "monitors": 2, "rtt_open_ms": 250, "country": None},
+        {"url": "wss://quick.example", "name": "", "monitors": 1, "rtt_open_ms": 50, "country": None},
+        {"url": "wss://slow.example", "name": "", "monitors": 1, "rtt_open_ms": 900, "country": None},
     ]
 
 
@@ -183,3 +183,17 @@ async def test_discover_tool_is_public_and_takes_no_arguments(monkeypatch):
     schema = tool.parameters if hasattr(tool, "parameters") else tool.inputSchema
     assert schema.get("properties", {}) == {}
     assert (await server.discover_public_relays())["success"] is True
+
+
+def test_nip66_reports_the_country_a_monitor_labelled():
+    events = [
+        monitor_event("wss://us.example", tags=[("l", "USA", "countryCode"), ("l", "us", "countryCode")]),
+        monitor_event("wss://ie.example", monitor="m1", tags=[("l", "IRL", "countryCode")]),
+        monitor_event("wss://ie.example", monitor="m2", tags=[("l", "IE", "countryCode")]),
+        monitor_event("wss://odd.example", tags=[("l", "840", "countryCode")]),
+        monitor_event("wss://none.example"),
+    ]
+    out = {r["url"]: r["country"] for r in rd.relays_from_nip66(events, now=NOW)}
+    assert out == {"wss://us.example": "US", "wss://ie.example": "IE", "wss://odd.example": None, "wss://none.example": None}
+    watch = rd.relays_from_nostr_watch({"relays": ["wss://a.example"]})
+    assert watch == [{"url": "wss://a.example", "name": "", "monitors": 0, "rtt_open_ms": None, "country": None}]

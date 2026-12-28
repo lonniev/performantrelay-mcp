@@ -173,7 +173,6 @@ const words: Translation = {
   "speed.discovering": "सार्वजनिक रिले खोजे जा रहे हैं…",
   "board.title": "शीर्ष {{count}} · पिछले 30 दिन",
   "board.titleEmpty": "लीडरबोर्ड · पिछले 30 दिन",
-  "board.where": "रेस AWS us-east-1 (वर्जीनिया) से चलती हैं",
   "board.tip": "पिछले 30 दिनों में राउंड-ट्रिप p50 के हिसाब से सबसे तेज़ रिले, हर रिले का सबसे अच्छा नतीजा। हर रेस MCP एक ही होस्ट से चलाता है, इसलिए सबको एक जैसे आँकड़े दिखते हैं: सिर्फ़ वे रिले गिने जाते हैं जिन्होंने हर पिंग पहुँचाया, और p50 हर पिंग से फिर से निकाला जाता है। पुराने नतीजे हट जाते हैं; और कुछ नहीं रखा जाता।",
   "board.empty": "पिछले 30 दिनों में अभी कोई रेस नहीं — एक चलाएँ",
   "board.unavailable": "लीडरबोर्ड अभी उपलब्ध नहीं है",
@@ -186,12 +185,11 @@ const words: Translation = {
   "watch.credit": "सार्वजनिक रिले मॉनिटर nostr.watch को धन्यवाद, जिसका NIP-66 डेटा (खोलने और पढ़ने का राउंड-ट्रिप समय, अपटाइम, दुनिया भर के नौ मॉनिटर से) रिले खोज को संभव बनाता है।",
   "watch.open": "{{relay}} को nostr.watch पर खोलें",
   "watch.unlisted": "{{relay}}: अभी nostr.watch पर सूचीबद्ध नहीं",
-  "speed.plan": "रिले: {{relays}} · पिंग: {{pings}}",
   "speed.relays": "रिले",
   "speed.relaysTip": "PerformantRelay हमेशा दौड़ता है। मुक़ाबले के लिए सार्वजनिक रिले चुनें।",
   "speed.pings": "पिंग",
   "speed.pingsTip": "हर पिंग एक अस्थायी NIP-46 इवेंट है जिसे MCP अपनी कुंजी से साइन करता है। PerformantRelay इन्हें बिना किसी से शुल्क लिए स्वीकार करता है।",
-  "speed.run": "रेस चलाएँ",
+  "speed.run": "रेस!",
   "speed.runTip": "MCP पहले हर रिले से जुड़ता है, फिर AWS us-east-1 (वर्जीनिया) से सबको एक साथ रेस कराता है। हर रेस लीडरबोर्ड पर दर्ज होती है।",
   "speed.signInToRace": "नई रेस चलाने के लिए अपने Patron npub से साइन इन करें।",
   "speed.running": "MCP रेस कर रहा है…",
@@ -513,8 +511,9 @@ const words: Translation = {
   "profile.balances": "आपके बैलेंस",
   "profile.relayBudgetLink": "उपयोग देखें और ट्रांश ख़रीदें",
   "profile.creditsLink": "क्रेडिट खोलें",
-  "speed.sampleBadge": "नमूना पूर्वावलोकन",
-  "speed.sampleSays": "ये उदाहरण समय हैं, माप नहीं। मापने के लिए रेस चलाएँ।",
+  "speed.ranAt": "{{when}} को चली",
+  "speed.noRaceYet": "अभी दिखाने के लिए कोई रेस नहीं है। एक रेस चलाने के लिए रेस! दबाएँ।",
+  "speed.loadingRace": "नवीनतम रेस लोड हो रही है…",
 };
 
 export default words;

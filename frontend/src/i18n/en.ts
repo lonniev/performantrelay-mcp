@@ -185,7 +185,6 @@ export const en = {
   "speed.discovering": "Discovering public relays…",
   "board.title": "Top {{count}} · last 30 days",
   "board.titleEmpty": "Leaderboard · last 30 days",
-  "board.where": "Races run from AWS us-east-1 (Virginia)",
   "board.tip": "The fastest relays by round-trip p50 over the last 30 days, best result per relay. Every race runs on the MCP from one host, so everyone sees the same numbers: only relays that delivered every ping qualify, and p50 is recomputed from each ping. Older results drop off; nothing else is kept.",
   "board.empty": "No races in the last 30 days yet — run one",
   "board.unavailable": "The leaderboard is unavailable right now",
@@ -198,12 +197,11 @@ export const en = {
   "watch.credit": "Thanks to nostr.watch, the public relay monitor whose NIP-66 data (open and read round trips, uptime, from nine monitors worldwide) powers relay discovery.",
   "watch.open": "Open {{relay}} on nostr.watch",
   "watch.unlisted": "{{relay}}: not yet listed on nostr.watch",
-  "speed.plan": "Relays: {{relays}} · Pings: {{pings}}",
   "speed.relays": "Relays",
   "speed.relaysTip": "PerformantRelay always runs. Pick the public relays to race against.",
   "speed.pings": "Pings",
   "speed.pingsTip": "Each ping is one ephemeral NIP-46 event the MCP signs with its own key. PerformantRelay admits these without billing anyone.",
-  "speed.run": "Run the race",
+  "speed.run": "Race!",
   "speed.runTip": "The MCP connects to every relay first, then races them all from AWS us-east-1 (Virginia). Every race is recorded on the leaderboard.",
   "speed.signInToRace": "Sign in with your Patron npub to run a new race.",
   "speed.running": "The MCP is racing…",
@@ -532,8 +530,9 @@ export const en = {
   "profile.balances": "Your balances",
   "profile.relayBudgetLink": "See usage and buy a tranche",
   "profile.creditsLink": "Open Credits",
-  "speed.sampleBadge": "Sample preview",
-  "speed.sampleSays": "These are example timings, not a measurement. Run the race to measure.",
+  "speed.ranAt": "Ran {{when}}",
+  "speed.noRaceYet": "No race to show yet. Press Race! to run one.",
+  "speed.loadingRace": "Loading the latest race…",
 } as const;
 
 /** A key as written in the catalog, plural suffix and all. */

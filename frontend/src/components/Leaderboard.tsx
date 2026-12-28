@@ -46,9 +46,6 @@ export default function Leaderboard({
       <div className="leaderboard-head">
         <Trophy size={15} aria-hidden className="text-[var(--tb-accent)]" />
         <FieldLabel label={rows.length === 0 ? t("board.titleEmpty") : t("board.title", { count: rows.length })} tip={t("board.tip")} />
-        <span className="leaderboard-where" data-testid="board-where">
-          {t("board.where")}
-        </span>
         {status && (
           <span className="text-xs text-[var(--tb-muted)]" role="status" data-testid="board-status">
             {status}

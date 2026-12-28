@@ -173,7 +173,6 @@ const words: Translation = {
   "speed.discovering": "正在发现公共中继…",
   "board.title": "前 {{count}} 名 · 最近 30 天",
   "board.titleEmpty": "排行榜 · 最近 30 天",
-  "board.where": "比赛从 AWS us-east-1（弗吉尼亚）运行",
   "board.tip": "过去 30 天按往返 p50 最快的中继，每个中继取最佳成绩。每场比赛都由 MCP 从同一主机运行，所以每个人看到的数字相同：只有送达每个 ping 的中继才有资格，p50 由每个 ping 重新计算。较旧的结果会被移除，其他内容都不保留。",
   "board.empty": "过去 30 天还没有比赛 — 来跑一场",
   "board.unavailable": "排行榜暂时不可用",
@@ -186,12 +185,11 @@ const words: Translation = {
   "watch.credit": "感谢公共中继监测站 nostr.watch，其 NIP-66 数据（打开与读取往返时间、在线率，来自全球九个监测点）为中继发现提供支持。",
   "watch.open": "在 nostr.watch 上打开 {{relay}}",
   "watch.unlisted": "{{relay}}：尚未被 nostr.watch 收录",
-  "speed.plan": "中继：{{relays}} · Ping：{{pings}}",
   "speed.relays": "中继",
   "speed.relaysTip": "PerformantRelay 始终参赛。选择要比较的公共中继。",
   "speed.pings": "Ping 次数",
   "speed.pingsTip": "每个 ping 都是 MCP 用自己的密钥签名的临时 NIP-46 事件。PerformantRelay 接收这些事件，不向任何人计费。",
-  "speed.run": "开始比赛",
+  "speed.run": "开赛！",
   "speed.runTip": "MCP 先连接每个中继，然后从 AWS us-east-1（弗吉尼亚）让它们一起比赛。每场比赛都会记录到排行榜。",
   "speed.signInToRace": "请使用您的 Patron npub 登录以开始新的比赛。",
   "speed.running": "MCP 正在比赛…",
@@ -513,8 +511,9 @@ const words: Translation = {
   "profile.balances": "你的余额",
   "profile.relayBudgetLink": "查看用量并购买套餐",
   "profile.creditsLink": "打开积分",
-  "speed.sampleBadge": "示例预览",
-  "speed.sampleSays": "这些是示例时间，并非测量结果。开始比赛即可测量。",
+  "speed.ranAt": "运行于 {{when}}",
+  "speed.noRaceYet": "暂无可显示的比赛。按“开赛！”开始一场。",
+  "speed.loadingRace": "正在加载最近一场比赛…",
 };
 
 export default words;

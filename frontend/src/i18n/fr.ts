@@ -173,7 +173,6 @@ const words: Translation = {
   "speed.discovering": "Recherche de relais publics…",
   "board.title": "Top {{count}} · 30 derniers jours",
   "board.titleEmpty": "Classement · 30 derniers jours",
-  "board.where": "Courses lancées depuis AWS us-east-1 (Virginie)",
   "board.tip": "Les relais les plus rapides par p50 aller-retour sur les 30 derniers jours, meilleur résultat par relais. Chaque course tourne sur le MCP depuis un seul hôte, donc tout le monde voit les mêmes chiffres : seuls les relais ayant livré chaque ping comptent, et le p50 est recalculé à partir de chaque ping. Les résultats plus anciens disparaissent ; rien d'autre n'est conservé.",
   "board.empty": "Aucune course ces 30 derniers jours — lancez-en une",
   "board.unavailable": "Le classement est indisponible pour le moment",
@@ -186,12 +185,11 @@ const words: Translation = {
   "watch.credit": "Merci à nostr.watch, le moniteur public de relais dont les données NIP-66 (temps d'aller-retour d'ouverture et de lecture, disponibilité, relevés par neuf moniteurs dans le monde) alimentent la découverte des relais.",
   "watch.open": "Ouvrir {{relay}} sur nostr.watch",
   "watch.unlisted": "{{relay}} : pas encore répertorié sur nostr.watch",
-  "speed.plan": "Relais : {{relays}} · Pings : {{pings}}",
   "speed.relays": "Relais",
   "speed.relaysTip": "PerformantRelay est toujours de la course. Choisissez les relais publics à affronter.",
   "speed.pings": "Pings",
   "speed.pingsTip": "Chaque ping est un événement NIP-46 éphémère que le MCP signe avec sa propre clé. PerformantRelay les admet sans rien facturer à personne.",
-  "speed.run": "Lancer la course",
+  "speed.run": "Course !",
   "speed.runTip": "Le MCP se connecte d'abord à chaque relais, puis les fait courir ensemble depuis AWS us-east-1 (Virginie). Chaque course est enregistrée au classement.",
   "speed.signInToRace": "Connectez-vous avec votre npub Patron pour lancer une nouvelle course.",
   "speed.running": "Le MCP fait la course…",
@@ -513,8 +511,9 @@ const words: Translation = {
   "profile.balances": "Vos soldes",
   "profile.relayBudgetLink": "Voir l'usage et acheter une tranche",
   "profile.creditsLink": "Ouvrir les crédits",
-  "speed.sampleBadge": "Aperçu d'exemple",
-  "speed.sampleSays": "Ce sont des temps d'exemple, pas une mesure. Lancez la course pour mesurer.",
+  "speed.ranAt": "Courue le {{when}}",
+  "speed.noRaceYet": "Aucune course à afficher pour le moment. Appuyez sur Course ! pour en lancer une.",
+  "speed.loadingRace": "Chargement de la dernière course…",
 };
 
 export default words;

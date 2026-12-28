@@ -11,7 +11,7 @@ import FieldLabel from "./FieldLabel.tsx";
 import { NostrWatchCredit } from "./NostrWatchLink.tsx";
 import { PICK_COUNT, removePick, setCustom, togglePick, type CustomRefusal, type Picks } from "../lib/competitors.ts";
 import type { DiscoveredRelay, RelayDirectory } from "../lib/relay.ts";
-import { relayCountry } from "../lib/relayGeo.ts";
+import { relayPlace } from "../lib/relayGeo.ts";
 import { useT, type MessageKey } from "../i18n/index.ts";
 
 const host = (url: string) => url.replace(/^wss:\/\//, "");
@@ -101,7 +101,7 @@ export default function RelayPicker({
             );
           }
           const mine = url === picks.custom;
-          const geo = relayCountry(url, relays);
+          const geo = relayPlace(url, relays, directory?.locations);
           return (
             <span key={url} className="pick-stack">
               <span className="chip chip-sm chip-on pick-slot" data-testid="pick" data-custom={mine} title={url}>
@@ -118,7 +118,7 @@ export default function RelayPicker({
                 </button>
               </span>
               {geo && (
-                <span className="pick-geo" data-testid="pick-geo">
+                <span className="pick-geo" data-testid="pick-geo" title={geo}>
                   {geo}
                 </span>
               )}

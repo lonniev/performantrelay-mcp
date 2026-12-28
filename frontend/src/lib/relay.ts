@@ -157,7 +157,19 @@ export interface Leaderboard {
   size: number;
   window_days: number;
   board: BoardEntry[];
+  /** The most recent race, as run_race returned it; null or absent until one is stored. */
+  latest_race?: LatestRace | null;
   error?: string;
+}
+
+/** A finished race as run_race returned it, without its leaderboard record. */
+export interface LatestRace {
+  race_id: string;
+  /** ISO 8601, UTC. */
+  started_at: string;
+  pings: number;
+  leader: string | null;
+  relays: RaceLane[];
 }
 
 /** Public: the top 5 relays by round-trip p50 over the last 30 days, from races the MCP ran. */

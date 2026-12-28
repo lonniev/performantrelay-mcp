@@ -511,8 +511,9 @@ const words: Translation = {
   "profile.balances": "Vos soldes",
   "profile.relayBudgetLink": "Voir l'usage et acheter une tranche",
   "profile.creditsLink": "Ouvrir les crédits",
-  "speed.sampleBadge": "Aperçu d'exemple",
-  "speed.sampleSays": "Ce sont des temps d'exemple, pas une mesure. Lancez la course pour mesurer.",
+  "speed.ranAt": "Courue le {{when}}",
+  "speed.noRaceYet": "Aucune course à afficher pour le moment. Appuyez sur Course ! pour en lancer une.",
+  "speed.loadingRace": "Chargement de la dernière course…",
 };
 
 export default words;

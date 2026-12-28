@@ -511,8 +511,9 @@ const words: Translation = {
   "profile.balances": "你的余额",
   "profile.relayBudgetLink": "查看用量并购买套餐",
   "profile.creditsLink": "打开积分",
-  "speed.sampleBadge": "示例预览",
-  "speed.sampleSays": "这些是示例时间，并非测量结果。开始比赛即可测量。",
+  "speed.ranAt": "运行于 {{when}}",
+  "speed.noRaceYet": "暂无可显示的比赛。按“开赛！”开始一场。",
+  "speed.loadingRace": "正在加载最近一场比赛…",
 };
 
 export default words;

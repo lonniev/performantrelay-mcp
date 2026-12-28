@@ -73,6 +73,7 @@ class FakeRelay:
     # The Speedometer leaderboard rows leaderboard_top/leaderboard_submit answer with (the Worker owns the rules).
     board: list[dict[str, Any]] = field(default_factory=list)
     leaderboard_error: str | None = None
+    latest_race: dict[str, Any] | None = None
     auth_events: list[dict[str, Any]] = field(default_factory=list)
     # Failure injection: per method, a queue of "drop_before", "drop_after" or an HTTP status.
     faults: dict[str, list[Any]] = field(default_factory=dict)
@@ -168,11 +169,13 @@ class FakeRelay:
                 "outstanding_balance_msats": 0, "stored_events": 321,
             }}
         if method == "leaderboard_top":
-            return {"result": {"board": self.board}}
+            return {"result": {"board": self.board, "latest_race": self.latest_race}}
         if method == "leaderboard_submit":
             if self.leaderboard_error:
                 return {"error": self.leaderboard_error}
-            submitter, results = params
+            submitter, results = params[0], params[1]
+            if len(params) > 2 and params[2] is not None:
+                self.latest_race = params[2]
             ranked = {}
             for r in results:
                 row = {"relay_url": r["relay_url"], "p50_ms": sorted(r["deliver_ms"])[(len(r["deliver_ms"]) + 1) // 2 - 1],

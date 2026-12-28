@@ -511,8 +511,9 @@ const words: Translation = {
   "profile.balances": "あなたの残高",
   "profile.relayBudgetLink": "利用状況を見てトランシェを購入",
   "profile.creditsLink": "クレジットを開く",
-  "speed.sampleBadge": "サンプルプレビュー",
-  "speed.sampleSays": "これは例のタイミングで、測定値ではありません。レースを開始して測定しましょう。",
+  "speed.ranAt": "{{when}} に実行",
+  "speed.noRaceYet": "まだ表示できるレースはありません。「レース！」を押して実行してください。",
+  "speed.loadingRace": "最新のレースを読み込み中…",
 };
 
 export default words;

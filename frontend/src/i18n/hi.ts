@@ -511,8 +511,9 @@ const words: Translation = {
   "profile.balances": "आपके बैलेंस",
   "profile.relayBudgetLink": "उपयोग देखें और ट्रांश ख़रीदें",
   "profile.creditsLink": "क्रेडिट खोलें",
-  "speed.sampleBadge": "नमूना पूर्वावलोकन",
-  "speed.sampleSays": "ये उदाहरण समय हैं, माप नहीं। मापने के लिए रेस चलाएँ।",
+  "speed.ranAt": "{{when}} को चली",
+  "speed.noRaceYet": "अभी दिखाने के लिए कोई रेस नहीं है। एक रेस चलाने के लिए रेस! दबाएँ।",
+  "speed.loadingRace": "नवीनतम रेस लोड हो रही है…",
 };
 
 export default words;

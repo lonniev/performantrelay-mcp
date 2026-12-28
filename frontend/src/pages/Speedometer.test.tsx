@@ -149,6 +149,23 @@ const entry = (rank: number, relay_url: string, p50_ms: number): BoardEntry => (
 
 const RIVALS = ["wss://relay.snort.social", "wss://offchain.pub", "wss://relay.primal.net"];
 
+/** Stores a latest race of PerformantRelay and `rivals`, as get_race_leaderboard returns it. */
+function storeLatest(rivals: readonly string[] = RIVALS) {
+  vi.mocked(getRaceLeaderboard).mockResolvedValue({
+    success: true,
+    size: 5,
+    window_days: 30,
+    board: [],
+    latest_race: {
+      race_id: "race-stored",
+      started_at: "2026-12-27T17:00:00+00:00",
+      pings: 5,
+      leader: PERFORMANT,
+      relays: [PERFORMANT, ...rivals].map((url) => lane(defaultRun(url, 5))),
+    },
+  });
+}
+
 const show = () =>
   render(
     <MemoryRouter initialEntries={["/speedometer"]}>
@@ -432,7 +449,7 @@ describe("speedometer leaderboard", () => {
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent("Sign in with your Patron npub to run a new race.");
     expect(alert).not.toHaveTextContent("does not hold");
-    expect(screen.getByTestId("sample-preview")).toBeInTheDocument();
+    expect(screen.getByTestId("race-empty")).toBeInTheDocument();
     expect(runButton()).toBeEnabled();
   });
 });
@@ -504,14 +521,16 @@ describe("speedometer single-pane cockpit", () => {
     expect(document.body.textContent).not.toMatch(/dev\s*tools/i);
   });
 
-  it("draws the race track and all four network stages before the race", () => {
+  it("draws the network stages idle, with no race track, before any race is stored", async () => {
     show();
+    await screen.findByTestId("race-empty");
+    expect(screen.queryByTestId("race-track")).toBeNull();
     const diagram = screen.getByTestId("network-stages");
     for (const stage of ["connect", "write", "delivery", "read"]) {
       const node = within(diagram).getByTestId(`stage-${stage}`);
-      // Before a race the cockpit is a ghosted sample of a finished race.
-      expect(node).toHaveAttribute("data-state", "done");
-      expect(within(node).getByTestId(`stage-${stage}-ms`)).not.toHaveTextContent("—");
+      // Before any race is stored, the diagram waits, with no timings.
+      expect(node).toHaveAttribute("data-state", "idle");
+      expect(within(node).getByTestId(`stage-${stage}-ms`)).toHaveTextContent("—");
     }
     expect(within(diagram).getByTestId("stage-connect")).toHaveTextContent("1 · Connect");
     expect(within(diagram).getByTestId("stage-write")).toHaveTextContent("EVENT → OK");
@@ -705,75 +724,117 @@ describe("speedometer round-trip scoring and relay selection", () => {
   });
 });
 
-describe("speedometer sample preview", () => {
-  it("ghosts a labeled sample of the finished cockpit before a race", async () => {
+describe("most recent race on load", () => {
+  /** A stored race as get_race_leaderboard returns it: PerformantRelay, then the three verified relays. */
+  const stored = (started_at = "2026-12-27T17:00:00+00:00", rivals = RIVALS) => ({
+    race_id: "race-stored",
+    started_at,
+    pings: 5,
+    leader: PERFORMANT,
+    relays: [PERFORMANT, ...rivals].map((url) => lane(defaultRun(url, 5))),
+  });
+  const withLatest = (latest_race: unknown) =>
+    vi.mocked(getRaceLeaderboard).mockResolvedValue({ success: true, size: 5, window_days: 30, board: [], latest_race } as never);
+
+  it("shows the most recent stored race as it finished, with its run time and year, and no Sample Preview", async () => {
+    withLatest(stored());
     show();
-    const banner = screen.getByTestId("sample-preview-banner");
-    expect(banner).toHaveTextContent("Sample preview");
-    expect(banner).toHaveTextContent("These are example timings, not a measurement.");
-    // The banner carries no second run button; the control bar's is the only one.
-    expect(within(banner).queryAllByRole("button")).toHaveLength(0);
+    const race = await screen.findByTestId("live-race");
+    await waitFor(() => expect(race).toHaveAttribute("data-source", "latest"));
+    expect(race).toHaveAttribute("data-phase", "done");
+    expect(screen.queryByText(/sample preview/i)).toBeNull();
+    expect(screen.queryByTestId("sample-preview-banner")).toBeNull();
+    expect(screen.queryByTestId("race-empty")).toBeNull();
     expect(screen.getAllByRole("button", { name: "Race!" })).toHaveLength(1);
-    const ghost = screen.getByTestId("sample-preview");
-    expect(ghost).toHaveClass("sample-ghost");
-    expect(ghost).toHaveAttribute("aria-hidden", "true");
-    expect(within(ghost).getByTestId("gauge-performant.tollbooth-dpyc.org")).toBeInTheDocument();
-    expect(within(ghost).getByTestId("race-track")).toBeInTheDocument();
-    expect(within(ghost).getByTestId("finish")).toBeInTheDocument();
-    expect(within(ghost).getByTestId("metrics-sample")).toBeInTheDocument();
-    expect(within(ghost).getByTestId("lane-performant.tollbooth-dpyc.org")).toHaveTextContent("5/5 · 162 ms");
-    // Lanes in the preview are not buttons, so nothing can be picked before a live race.
-    expect(within(ghost).queryAllByRole("button")).toHaveLength(0);
-    expect(screen.queryByTestId("live-race")).toBeNull();
+    // Real results on every part of the cockpit.
+    expect(within(race).getByTestId("gauge-performant.tollbooth-dpyc.org")).toBeInTheDocument();
+    expect(within(screen.getByTestId("gauges-competition")).getAllByTestId(/^gauge-/)).toHaveLength(3);
+    expect(within(race).getByTestId("race-track")).toBeInTheDocument();
+    expect(within(race).getByTestId("finish")).toBeInTheDocument();
+    expect(within(race).getByTestId("metrics")).toBeInTheDocument();
+    expect(within(race).getByTestId("network-stages")).toBeInTheDocument();
+    expect(within(race).getByTestId("lane-performant.tollbooth-dpyc.org")).toHaveTextContent("5/5 · 180 ms");
+    expect(within(race).getByText("Raw pings")).toBeInTheDocument();
+    // Dec 27, 2026, 17:00 UTC, shown in the viewer's zone with the four-digit year.
+    const when = screen.getByTestId("race-when");
+    expect(when).toHaveTextContent(/^Ran /);
+    expect(when).toHaveTextContent("2026");
+    expect(when).toHaveTextContent(/Dec/);
     expect(runRace).not.toHaveBeenCalled();
   });
 
-  it("keeps the banner to its badge and explanation for visitors, with no shortcut links", async () => {
-    state.signedIn = false;
-    state.npub = "";
+  it("lets the visitor inspect any relay of the stored race", async () => {
+    withLatest(stored());
     show();
-    const banner = screen.getByTestId("sample-preview-banner");
-    expect(banner).toHaveTextContent("Sample preview");
-    expect(banner).toHaveTextContent("These are example timings, not a measurement.");
-    expect(within(banner).queryAllByRole("link")).toHaveLength(0);
-    expect(within(banner).queryAllByRole("button")).toHaveLength(0);
-    expect(screen.queryByRole("link", { name: "Buy a 100-sat starter tranche" })).toBeNull();
-    expect(screen.getByTestId("sample-preview")).toBeInTheDocument();
-    expect(runButton()).toBeDisabled();
+    const dial = await screen.findByTestId("gauge-relay.snort.social");
+    fireEvent.click(dial);
+    expect(screen.getByTestId("network-stages")).toHaveAttribute("data-relay", "relay.snort.social");
   });
 
-  it("drops the sample the moment a live race starts, and never shows it again after the finish", async () => {
-    let release!: () => void;
-    gate.hold = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    // Earlier cases swap in their own timings; use a race that pauses mid-flight.
-    mockRelay(async (url, pings) => {
-    const events = Array.from({ length: pings });
-      const fast = url.includes("performant");
-      const run: RelayRun = { url, connectMs: 1, readMs: 1, error: null, pings: [] };
-      for (const [i] of events.entries()) {
-        run.pings.push({ n: i + 1, writeMs: fast ? 124 : 151, deliverMs: fast ? 180 : 220, ok: true, message: "" });
-      }
-      return run;
-    });
+  it("shows a clean empty state, with no fake timings, when no race is stored yet", async () => {
+    withLatest(null);
     show();
-    expect(screen.getByTestId("sample-preview")).toBeInTheDocument();
+    const empty = await screen.findByTestId("race-empty");
+    expect(empty).toHaveTextContent("No race to show yet. Press Race! to run one.");
+    expect(screen.queryByTestId("race-track")).toBeNull();
+    expect(screen.queryByTestId("gauges-subject")).toBeNull();
+    expect(screen.queryByTestId("race-when")).toBeNull();
+    expect(screen.queryByText(/sample/i)).toBeNull();
+    expect(document.body.textContent).not.toContain("162 ms");
+  });
+
+  it("shows the same empty state when the leaderboard cannot be read, or answers without a latest race", async () => {
+    vi.mocked(getRaceLeaderboard).mockRejectedValue(new Error("offline"));
+    const first = show();
+    expect(await screen.findByTestId("race-empty")).toHaveTextContent("No race to show yet.");
+    first.unmount();
+    vi.mocked(getRaceLeaderboard).mockResolvedValue({ success: true, size: 5, window_days: 30, board: [] });
+    show();
+    expect(await screen.findByTestId("race-empty")).toBeInTheDocument();
+  });
+
+  it("ignores a stored race that does not have the shape of a race", async () => {
+    withLatest({ started_at: "2026-12-27T17:00:00+00:00", relays: "nope" });
+    show();
+    expect(await screen.findByTestId("race-empty")).toBeInTheDocument();
+  });
+
+  it("replaces the stored race with a new race, and shows the new race's run time", async () => {
+    withLatest(stored("2026-12-20T17:00:00+00:00"));
+    show();
+    await waitFor(() => expect(screen.getByTestId("live-race")).toHaveAttribute("data-source", "latest"));
+    const before = screen.getByTestId("race-when").textContent;
+    expect(before).toContain("20, 2026");
     await waitFor(() => expect(runButton()).toBeEnabled());
     fireEvent.click(runButton());
-    await waitFor(() => expect(screen.getByTestId("live-race")).toHaveAttribute("data-phase", "racing"));
-    expect(screen.queryByTestId("sample-preview")).toBeNull();
-    expect(screen.queryByTestId("sample-preview-banner")).toBeNull();
-    expect(screen.queryByTestId("metrics-sample")).toBeNull();
-    // The sample's 162 ms never appears while the live race is in flight.
-    expect(screen.getByTestId("lane-performant.tollbooth-dpyc.org")).not.toHaveTextContent("162 ms");
-    expect(document.body.textContent).not.toContain("162 ms");
-    release();
     await screen.findByTestId("finish");
-    expect(screen.queryByTestId("sample-preview")).toBeNull();
-    expect(screen.queryByText("Sample preview")).toBeNull();
-    expect(screen.getByTestId("live-race")).toHaveAttribute("data-phase", "done");
-    expect(screen.getByTestId("lane-performant.tollbooth-dpyc.org")).toHaveTextContent("5/5 · 180 ms");
+    const race = screen.getByTestId("live-race");
+    expect(race).toHaveAttribute("data-source", "ran-here");
+    const after = screen.getByTestId("race-when").textContent;
+    expect(after).toContain("27, 2026");
+    expect(after).not.toBe(before);
+  });
+
+  it("keeps the stored race on screen when a new race fails to start", async () => {
+    withLatest(stored());
+    vi.mocked(runRace).mockRejectedValue(new Error("operator Nostr key is not configured"));
+    show();
+    await waitFor(() => expect(screen.getByTestId("live-race")).toHaveAttribute("data-source", "latest"));
+    await waitFor(() => expect(runButton()).toBeEnabled());
+    fireEvent.click(runButton());
+    expect(await screen.findByRole("alert")).toHaveTextContent("operator Nostr key is not configured");
+    expect(screen.getByTestId("live-race")).toHaveAttribute("data-source", "latest");
+    expect(screen.getByTestId("race-when")).toHaveTextContent("2026");
+  });
+
+  it("shows the stored race to visitors who are signed out", async () => {
+    state.signedIn = false;
+    state.npub = "";
+    withLatest(stored());
+    show();
+    await waitFor(() => expect(screen.getByTestId("live-race")).toHaveAttribute("data-source", "latest"));
+    expect(screen.queryByText(/sample preview/i)).toBeNull();
+    expect(runButton()).toBeDisabled();
   });
 });
 
@@ -878,10 +939,34 @@ describe("segmented race track", () => {
     expect(screen.getByTestId("readout-relay.snort.social")).toHaveTextContent("0/5 · —");
   });
 
-  it("renders proportional segmented bars in the ghosted sample preview", () => {
+  it("renders proportional segmented bars for the most recent stored race", async () => {
+    vi.mocked(getRaceLeaderboard).mockResolvedValue({
+      success: true,
+      size: 5,
+      window_days: 30,
+      board: [],
+      latest_race: {
+        race_id: "race-stored",
+        started_at: "2026-12-27T17:00:00+00:00",
+        pings: 5,
+        leader: PERFORMANT,
+        relays: [PERFORMANT, ...RIVALS].map((url) =>
+          lane({
+            url,
+            connectMs: 10,
+            readMs: 10,
+            error: null,
+            pings: Array.from({ length: 5 }, (_, i) => {
+              const d = { [PERFORMANT]: 162, "wss://relay.primal.net": 271, "wss://relay.snort.social": 298, "wss://offchain.pub": 341 }[url]!;
+              return { n: i + 1, writeMs: d - 50, deliverMs: d, ok: true, message: "" };
+            }),
+          }),
+        ),
+      },
+    });
     show();
-    const ghost = screen.getByTestId("sample-preview");
-    expect(ghost).toHaveClass("sample-ghost");
+    const ghost = await screen.findByTestId("live-race");
+    await waitFor(() => expect(ghost).toHaveAttribute("data-source", "latest"));
     const pr = within(ghost).getByTestId("segments-performant.tollbooth-dpyc.org");
     expect(pr.querySelectorAll(".race-seg")).toHaveLength(5);
     const w = (h: string) => Number(within(ghost).getByTestId(`segments-${h}`).getAttribute("data-width"));
@@ -957,6 +1042,7 @@ describe("nostr.watch links on the Speedometer", () => {
   };
 
   it("gives every Race Track lane a nostr.watch icon, dimmed for PerformantRelay and the viewer's own relay", async () => {
+    storeLatest(["wss://relay.snort.social", "wss://offchain.pub", "wss://mine.example:8443/inbox"]);
     show();
     fireEvent.click(screen.getByRole("button", { name: "Choose relays" }));
     const panel = await screen.findByTestId("picker-panel");
@@ -965,7 +1051,8 @@ describe("nostr.watch links on the Speedometer", () => {
     fireEvent.click(within(panel).getByRole("button", { name: "Use" }));
     fireEvent.click(within(panel).getByRole("button", { name: "Done" }));
 
-    const ghost = screen.getByTestId("sample-preview");
+    const ghost = await screen.findByTestId("live-race");
+    await waitFor(() => expect(ghost).toHaveAttribute("data-source", "latest"));
     await waitFor(() => expect(listedState(ghost, "relay.snort.social").listed).toBe("true"));
     expect(listedState(ghost, "relay.snort.social")).toEqual({
       listed: "true",
@@ -983,7 +1070,7 @@ describe("nostr.watch links on the Speedometer", () => {
       dim: true,
       href: "https://nostr.watch/relays/wss/mine.example:8443/inbox/",
     });
-    expect(within(ghost).getByRole("link", { name: "PerformantRelay: not yet listed on nostr.watch", hidden: true })).toBeInTheDocument();
+    expect(within(ghost).getByRole("link", { name: "PerformantRelay: not yet listed on nostr.watch" })).toBeInTheDocument();
     // The icon is a sibling of the lane button, so the lane keeps its own click.
     const lane = within(ghost).getByTestId("lane-relay.snort.social");
     expect(lane.parentElement).toHaveClass("race-row");
@@ -1005,9 +1092,11 @@ describe("nostr.watch links on the Speedometer", () => {
   });
 
   it("dims Race Track icons for the verified fallback relays, which no monitor reported", async () => {
+    storeLatest();
     vi.mocked(discoverPublicRelays).mockRejectedValue(new Error("offline"));
     show();
-    const ghost = await screen.findByTestId("sample-preview");
+    const ghost = await screen.findByTestId("live-race");
+    await waitFor(() => expect(ghost).toHaveAttribute("data-source", "latest"));
     await waitFor(() => expect(discoverPublicRelays).toHaveBeenCalled());
     expect(listedState(ghost, "relay.snort.social")).toMatchObject({ listed: "false", dim: true });
     expect(listedState(ghost, "relay.primal.net")).toMatchObject({ listed: "false", dim: true });

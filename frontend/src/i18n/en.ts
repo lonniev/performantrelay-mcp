@@ -530,8 +530,9 @@ export const en = {
   "profile.balances": "Your balances",
   "profile.relayBudgetLink": "See usage and buy a tranche",
   "profile.creditsLink": "Open Credits",
-  "speed.sampleBadge": "Sample preview",
-  "speed.sampleSays": "These are example timings, not a measurement. Run the race to measure.",
+  "speed.ranAt": "Ran {{when}}",
+  "speed.noRaceYet": "No race to show yet. Press Race! to run one.",
+  "speed.loadingRace": "Loading the latest race…",
 } as const;
 
 /** A key as written in the catalog, plural suffix and all. */

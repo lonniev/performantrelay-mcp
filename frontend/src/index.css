@@ -1503,37 +1503,18 @@ button.race-run:disabled {
   border-color: var(--tb-accent);
 }
 
-/* Speedometer sample preview: ghosted example output before a live race. */
-.sample-banner {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.5rem 0.875rem;
-  padding: 0.625rem 0.875rem;
-  border-style: dashed;
-  border-color: color-mix(in srgb, var(--tb-accent) 55%, var(--tb-line));
-}
-.sample-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.3rem;
-  padding: 0.15rem 0.6rem;
-  border-radius: 999px;
-  border: 1px dashed color-mix(in srgb, var(--tb-accent) 70%, transparent);
+/* The finished race on screen: when it ran, and the empty state before any race is stored. */
+.race-when {
+  margin: 0;
+  text-align: right;
   font-size: 0.75rem;
-  font-weight: 650;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  color: var(--tb-accent);
-  white-space: nowrap;
+  color: var(--tb-muted);
+  font-variant-numeric: tabular-nums;
 }
-.sample-ghost {
-  position: relative;
-  opacity: 0.55;
-  filter: saturate(0.6);
-  border-style: dashed;
-  pointer-events: none;
-  user-select: none;
+.race-empty {
+  margin: 0;
+  padding: 1.25rem 0.5rem;
+  text-align: center;
 }
 
 /* Credits: four-step tagline strip (buy, spend, use, replenish). */

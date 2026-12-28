@@ -236,22 +236,41 @@ def _board(result: dict[str, Any] | None) -> list[dict[str, Any]]:
 
 
 async def get_race_leaderboard(client: PerformantRelayClient) -> dict[str, Any]:
+    top = await client.leaderboard_top()
+    latest = top.get("latest_race") if isinstance(top, dict) else None
     return {
         "success": True,
         "size": LEADERBOARD_SIZE,
         "window_days": LEADERBOARD_WINDOW_DAYS,
-        "board": _board(await client.leaderboard_top()),
+        "board": _board(top),
+        # The most recent race, as run_race returned it; None until one is stored or on a relay without it.
+        "latest_race": latest if isinstance(latest, dict) else None,
     }
 
 
-async def _record(client: PerformantRelayClient, submitter: str, results: list[dict[str, Any]]) -> dict[str, Any]:
-    """Puts a race's eligible results on the leaderboard; a refusal never spoils the race."""
-    if not results:
-        return {"recorded": False, "reason": "no relay delivered every ping, so nothing was recorded", "ranked": {}, "board": None}
+NOTHING_ELIGIBLE = "no relay delivered every ping, so nothing was recorded"
+
+
+async def _record(
+    client: PerformantRelayClient,
+    submitter: str,
+    results: list[dict[str, Any]],
+    snapshot: dict[str, Any],
+) -> dict[str, Any]:
+    """Puts a race's eligible results on the leaderboard and keeps the race as the latest; a refusal never spoils the race."""
     try:
-        out = await client.leaderboard_submit(submitter, results)
+        out = await client.leaderboard_submit(submitter, results, snapshot)
     except (RelayRefused, RelayUnavailable) as exc:
+        if not results:
+            return {"recorded": False, "reason": NOTHING_ELIGIBLE, "ranked": {}, "board": None}
         return {"recorded": False, "reason": str(exc), "ranked": {}, "board": None}
+    if not results:
+        return {
+            "recorded": False,
+            "reason": NOTHING_ELIGIBLE,
+            "ranked": {},
+            "board": None,
+        }
     return {"recorded": True, "reason": None, "ranked": dict((out or {}).get("ranked") or {}), "board": _board(out)}
 
 
@@ -276,13 +295,15 @@ async def run_race(
     events, warmup = race.sign_probes(operator_privkey, pings)
     started_at = datetime.now(UTC)
     lanes = await runner.run(urls, events, warmup)
-    record = await _record(client, submitter, race.eligible_results(lanes, pings))
-    return {
+    result: dict[str, Any] = {
         "success": True,
         "race_id": uuid.uuid4().hex,
         "started_at": started_at.isoformat(timespec="seconds"),
         "pings": pings,
         "leader": race.leader(lanes, pings),
         "relays": [race.lane_dict(lane) for lane in lanes],
-        "leaderboard": {"size": LEADERBOARD_SIZE, "window_days": LEADERBOARD_WINDOW_DAYS, **record},
     }
+    # The console shows this race on load, so it is kept whole, in the shape the console already reads.
+    snapshot = {k: result[k] for k in ("race_id", "started_at", "pings", "leader", "relays")}
+    record = await _record(client, submitter, race.eligible_results(lanes, pings), snapshot)
+    return {**result, "leaderboard": {"size": LEADERBOARD_SIZE, "window_days": LEADERBOARD_WINDOW_DAYS, **record}}

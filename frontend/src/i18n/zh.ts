@@ -193,6 +193,7 @@ const words: Translation = {
   "speed.pingsTip": "每个 ping 都是 MCP 用自己的密钥签名的临时 NIP-46 事件。PerformantRelay 接收这些事件，不向任何人计费。",
   "speed.run": "开始比赛",
   "speed.runTip": "MCP 先连接每个中继，然后从 AWS us-east-1（弗吉尼亚）让它们一起比赛。每场比赛都会记录到排行榜。",
+  "speed.signInToRace": "请使用您的 Patron npub 登录以开始新的比赛。",
   "speed.running": "MCP 正在比赛…",
   "speed.write": "写入 (EVENT → OK)",
   "speed.read": "读取 (REQ → EOSE)",
@@ -514,7 +515,6 @@ const words: Translation = {
   "profile.creditsLink": "打开积分",
   "speed.sampleBadge": "示例预览",
   "speed.sampleSays": "这些是示例时间，并非测量结果。开始比赛即可测量。",
-  "speed.sampleBuy": "购买 100 sats 入门套餐",
 };
 
 export default words;

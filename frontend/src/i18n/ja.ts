@@ -193,6 +193,7 @@ const words: Translation = {
   "speed.pingsTip": "各 ping は MCP が自身の鍵で署名する一時的な NIP-46 イベントです。PerformantRelay は誰にも課金せずに受け付けます。",
   "speed.run": "レースを開始",
   "speed.runTip": "MCP はまずすべてのリレーに接続し、AWS us-east-1（バージニア）から一斉にレースします。すべてのレースはリーダーボードに記録されます。",
+  "speed.signInToRace": "新しいレースを実行するには、Patron npub でサインインしてください。",
   "speed.running": "MCP がレース中…",
   "speed.write": "書き込み (EVENT → OK)",
   "speed.read": "読み取り (REQ → EOSE)",
@@ -514,7 +515,6 @@ const words: Translation = {
   "profile.creditsLink": "クレジットを開く",
   "speed.sampleBadge": "サンプルプレビュー",
   "speed.sampleSays": "これは例のタイミングで、測定値ではありません。レースを開始して測定しましょう。",
-  "speed.sampleBuy": "100 sats のスタータートランシェを購入",
 };
 
 export default words;

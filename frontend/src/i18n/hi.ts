@@ -193,6 +193,7 @@ const words: Translation = {
   "speed.pingsTip": "हर पिंग एक अस्थायी NIP-46 इवेंट है जिसे MCP अपनी कुंजी से साइन करता है। PerformantRelay इन्हें बिना किसी से शुल्क लिए स्वीकार करता है।",
   "speed.run": "रेस चलाएँ",
   "speed.runTip": "MCP पहले हर रिले से जुड़ता है, फिर AWS us-east-1 (वर्जीनिया) से सबको एक साथ रेस कराता है। हर रेस लीडरबोर्ड पर दर्ज होती है।",
+  "speed.signInToRace": "नई रेस चलाने के लिए अपने Patron npub से साइन इन करें।",
   "speed.running": "MCP रेस कर रहा है…",
   "speed.write": "लेखन (EVENT → OK)",
   "speed.read": "पठन (REQ → EOSE)",
@@ -514,7 +515,6 @@ const words: Translation = {
   "profile.creditsLink": "क्रेडिट खोलें",
   "speed.sampleBadge": "नमूना पूर्वावलोकन",
   "speed.sampleSays": "ये उदाहरण समय हैं, माप नहीं। मापने के लिए रेस चलाएँ।",
-  "speed.sampleBuy": "100 sats का स्टार्टर ट्रांश ख़रीदें",
 };
 
 export default words;

@@ -156,9 +156,8 @@ const show = () =>
     </MemoryRouter>,
   );
 
-/** The race controls' Run button; the sample banner offers the same race until one runs. */
-const runButton = () =>
-  screen.getAllByRole("button", { name: "Run the race" }).find((b) => !b.closest('[data-testid="sample-preview-banner"]'))!;
+/** The race controls' Run button, the only "Run the race" on the page. */
+const runButton = () => screen.getByRole("button", { name: "Run the race" });
 
 beforeEach(() => {
   state.npub = patronNpub;
@@ -404,6 +403,19 @@ describe("speedometer leaderboard", () => {
     await waitFor(() => expect(runButton()).toBeEnabled());
     fireEvent.click(runButton());
     expect(await screen.findByRole("alert")).toHaveTextContent("operator Nostr key is not configured");
+    expect(runButton()).toBeEnabled();
+  });
+
+  it("asks a patron whose connection no longer holds their npub to sign in, in plain words", async () => {
+    const { ProofRequiredError } = await import("@tollbooth-dpyc/web");
+    vi.mocked(runRace).mockRejectedValue(new ProofRequiredError("This connection does not hold that npub yet."));
+    show();
+    await waitFor(() => expect(runButton()).toBeEnabled());
+    fireEvent.click(runButton());
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Sign in with your Patron npub to run a new race.");
+    expect(alert).not.toHaveTextContent("does not hold");
+    expect(screen.getByTestId("sample-preview")).toBeInTheDocument();
     expect(runButton()).toBeEnabled();
   });
 });
@@ -681,7 +693,9 @@ describe("speedometer sample preview", () => {
     const banner = screen.getByTestId("sample-preview-banner");
     expect(banner).toHaveTextContent("Sample preview");
     expect(banner).toHaveTextContent("These are example timings, not a measurement.");
-    expect(within(banner).getByRole("button", { name: "Run the race" })).toBeInTheDocument();
+    // The banner carries no second run button; the control bar's is the only one.
+    expect(within(banner).queryAllByRole("button")).toHaveLength(0);
+    expect(screen.getAllByRole("button", { name: "Run the race" })).toHaveLength(1);
     const ghost = screen.getByTestId("sample-preview");
     expect(ghost).toHaveClass("sample-ghost");
     expect(ghost).toHaveAttribute("aria-hidden", "true");
@@ -696,15 +710,17 @@ describe("speedometer sample preview", () => {
     expect(runRace).not.toHaveBeenCalled();
   });
 
-  it("offers visitors Sign in and a starter tranche instead of a run button", async () => {
+  it("keeps the banner to its badge and explanation for visitors, with no shortcut links", async () => {
     state.signedIn = false;
     state.npub = "";
     show();
     const banner = screen.getByTestId("sample-preview-banner");
-    expect(within(banner).getByRole("link", { name: "Sign in" })).toHaveAttribute("href", "/signin");
-    expect(within(banner).getByRole("link", { name: "Buy a 100-sat starter tranche" })).toHaveAttribute("href", "/usage?sats=100");
+    expect(banner).toHaveTextContent("Sample preview");
+    expect(banner).toHaveTextContent("These are example timings, not a measurement.");
+    expect(within(banner).queryAllByRole("link")).toHaveLength(0);
+    expect(within(banner).queryAllByRole("button")).toHaveLength(0);
+    expect(screen.queryByRole("link", { name: "Buy a 100-sat starter tranche" })).toBeNull();
     expect(screen.getByTestId("sample-preview")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Run the race" })).not.toBeNull();
     expect(runButton()).toBeDisabled();
   });
 

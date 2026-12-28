@@ -1515,12 +1515,6 @@ button.race-run:disabled {
   color: var(--tb-accent);
   white-space: nowrap;
 }
-.sample-actions {
-  display: inline-flex;
-  flex-wrap: wrap;
-  gap: 0.375rem;
-  margin-left: auto;
-}
 .sample-ghost {
   position: relative;
   opacity: 0.55;

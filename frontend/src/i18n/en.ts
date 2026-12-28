@@ -205,6 +205,7 @@ export const en = {
   "speed.pingsTip": "Each ping is one ephemeral NIP-46 event the MCP signs with its own key. PerformantRelay admits these without billing anyone.",
   "speed.run": "Run the race",
   "speed.runTip": "The MCP connects to every relay first, then races them all from AWS us-east-1 (Virginia). Every race is recorded on the leaderboard.",
+  "speed.signInToRace": "Sign in with your Patron npub to run a new race.",
   "speed.running": "The MCP is racing…",
   "speed.write": "Write (EVENT → OK)",
   "speed.read": "Read (REQ → EOSE)",
@@ -533,7 +534,6 @@ export const en = {
   "profile.creditsLink": "Open Credits",
   "speed.sampleBadge": "Sample preview",
   "speed.sampleSays": "These are example timings, not a measurement. Run the race to measure.",
-  "speed.sampleBuy": "Buy a 100-sat starter tranche",
 } as const;
 
 /** A key as written in the catalog, plural suffix and all. */

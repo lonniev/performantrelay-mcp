@@ -6,8 +6,8 @@
  */
 
 import { useState } from "react";
-import { Link } from "react-router-dom";
 import { Eye, Flag, Gauge, Lock, Trophy } from "lucide-react";
+import { ProofRequiredError } from "@tollbooth-dpyc/web";
 import { tourTarget, useSession, useTour } from "@tollbooth-dpyc/web/react";
 import FieldLabel from "../components/FieldLabel.tsx";
 import Leaderboard from "../components/Leaderboard.tsx";
@@ -20,7 +20,7 @@ import { laneRun, replayRace } from "../lib/raceReplay.ts";
 import { formatMs } from "../lib/stats.ts";
 import { loadPicks, PICK_COUNT, savePicks, type Picks } from "../lib/competitors.ts";
 import { listedOnNostrWatch } from "../lib/nostrWatch.ts";
-import { RELAY_URL, runRace, TRANCHES, type DiscoveredRelay, type RaceResult } from "../lib/relay.ts";
+import { RELAY_URL, runRace, type DiscoveredRelay, type RaceResult } from "../lib/relay.ts";
 import {
   DEFAULT_PINGS,
   PING_COUNTS,
@@ -139,7 +139,9 @@ export default function Speedometer() {
       setBoardStatus(recordedStatus(out));
       void leaderboard.refresh();
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      // The MCP's proof refusal ("This connection does not hold that npub yet.") is for agents; say what to do instead.
+      const needsSignIn = e instanceof ProofRequiredError || (e instanceof Error && e.message.includes("does not hold that npub"));
+      setError(needsSignIn ? t("speed.signInToRace") : e instanceof Error ? e.message : String(e));
       setPhase("idle");
     }
   };
@@ -305,22 +307,6 @@ export default function Speedometer() {
             {t("speed.sampleBadge")}
           </span>
           <p className="text-sm">{t("speed.sampleSays")}</p>
-          <span className="sample-actions">
-            {!session.signedIn ? (
-              <>
-                <Link to="/signin" className="chip chip-sm chip-accent">
-                  {t("nav.signIn")}
-                </Link>
-                <Link to={`/usage?sats=${TRANCHES[0]}`} className="chip chip-sm">
-                  {t("speed.sampleBuy")}
-                </Link>
-              </>
-            ) : ready ? (
-              <button type="button" className="chip chip-sm chip-accent" onClick={() => void race()}>
-                {t("speed.run")}
-              </button>
-            ) : null}
-          </span>
         </section>
       )}
 

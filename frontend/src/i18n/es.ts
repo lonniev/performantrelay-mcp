@@ -193,6 +193,7 @@ const words: Translation = {
   "speed.pingsTip": "Cada ping es un evento NIP-46 efímero que el MCP firma con su propia clave. PerformantRelay los admite sin cobrar a nadie.",
   "speed.run": "Correr la carrera",
   "speed.runTip": "El MCP se conecta primero a cada relé y luego los hace correr juntos desde AWS us-east-1 (Virginia). Cada carrera queda registrada en la clasificación.",
+  "speed.signInToRace": "Inicia sesión con tu npub de Patron para correr una nueva carrera.",
   "speed.running": "El MCP está corriendo…",
   "speed.write": "Escritura (EVENT → OK)",
   "speed.read": "Lectura (REQ → EOSE)",
@@ -514,7 +515,6 @@ const words: Translation = {
   "profile.creditsLink": "Abrir Créditos",
   "speed.sampleBadge": "Vista de ejemplo",
   "speed.sampleSays": "Son tiempos de ejemplo, no una medición. Corre la carrera para medir.",
-  "speed.sampleBuy": "Comprar un tramo inicial de 100 sats",
 };
 
 export default words;

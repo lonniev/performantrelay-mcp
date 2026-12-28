@@ -100,12 +100,25 @@ def _name(content: Any) -> str:
 
 
 def _country(tags: Iterable[Any]) -> str | None:
-    """The relay's ISO 3166-1 alpha-2 country, from the monitor's countryCode label, if it has one."""
+    """The relay's ISO 3166-1 alpha-2 country, from the monitor's countryCode label, if it has one.
+
+    Monitors put that label on an l tag, and some older events put it on a g tag.
+    """
     for t in tags:
-        if isinstance(t, list) and len(t) > 2 and t[0] == "l" and t[2] == "countryCode" and isinstance(t[1], str):
+        if isinstance(t, list) and len(t) > 2 and t[0] in ("l", "g") and t[2] == "countryCode" and isinstance(t[1], str):
             code = t[1].strip().upper()
             if len(code) == 2 and code.isascii() and code.isalpha():
                 return code
+    return None
+
+
+def _cloud(tags: Iterable[Any]) -> str | None:
+    """The hosting provider a NIP-66 monitor named in host.isp, if it named one."""
+    for t in tags:
+        if isinstance(t, list) and len(t) > 2 and t[0] == "l" and t[2] == "host.isp" and isinstance(t[1], str):
+            name = " ".join(t[1].split())
+            if name:
+                return name[:80]
     return None
 
 
@@ -131,6 +144,7 @@ class _Seen:
     monitors: set[str] = field(default_factory=set)
     rtt_open: list[int] = field(default_factory=list)
     country: str | None = None
+    cloud: str | None = None
     refused: bool = False
 
 
@@ -159,6 +173,7 @@ def relays_from_nip66(events: Iterable[dict[str, Any]], *, now: int, exclude: It
         entry.monitors.add(str(event.get("pubkey") or ""))
         entry.name = entry.name or _name(event.get("content"))
         entry.country = entry.country or _country(tags)
+        entry.cloud = entry.cloud or _cloud(tags)
         for rtt in _tag_values(tags, "rtt-open"):
             if rtt.isdigit():
                 entry.rtt_open.append(int(rtt))
@@ -171,6 +186,7 @@ def relays_from_nip66(events: Iterable[dict[str, Any]], *, now: int, exclude: It
             "monitors": len(s.monitors),
             "rtt_open_ms": int(statistics.median(s.rtt_open)) if s.rtt_open else None,
             "country": s.country,
+            "cloud": s.cloud,
         }
         for s in ready
     ]
@@ -184,14 +200,15 @@ def relays_from_nostr_watch(payload: Any, *, exclude: Iterable[str] = ()) -> lis
     for value in raw if isinstance(raw, list) else []:
         url = normalize_relay_url(value)
         if url and url not in skip and raceable_host(url) and all(r["url"] != url for r in out):
-            out.append({"url": url, "name": "", "monitors": 0, "rtt_open_ms": None, "country": None})
+            out.append({"url": url, "name": "", "monitors": 0, "rtt_open_ms": None, "country": None, "cloud": None})
     return out
 
 
 def with_verified(relays: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """The verified competitors first (flagged), then the discovered rest, capped at MAX_RELAYS."""
     by_url = {r["url"]: r for r in relays}
-    head = [{**by_url.get(u, {"url": u, "name": "", "monitors": 0, "rtt_open_ms": None, "country": None}), "verified": True} for u in VERIFIED_RELAYS]
+    blank = {"name": "", "monitors": 0, "rtt_open_ms": None, "country": None, "cloud": None}
+    head = [{**blank, **by_url.get(u, {}), "url": u, "verified": True} for u in VERIFIED_RELAYS]
     tail = [{**r, "verified": False} for r in relays if r["url"] not in VERIFIED_RELAYS]
     return (head + tail)[:MAX_RELAYS]
 
@@ -286,4 +303,11 @@ class RelayDiscovery:
             "discovered": len(found),
             "fetched_at": now,
             "relays": with_verified(found),
+            # Every relay a monitor placed, not only the 120 the picker lists, so a
+            # chosen relay ranked below that cap still has its location on the chiclet.
+            "locations": {
+                r["url"]: {"country": r.get("country"), "cloud": r.get("cloud")}
+                for r in found
+                if r.get("country") or r.get("cloud")
+            },
         }

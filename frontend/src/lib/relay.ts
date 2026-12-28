@@ -122,6 +122,8 @@ export interface DiscoveredRelay {
   rtt_open_ms: number | null;
   /** ISO 3166-1 alpha-2 country a NIP-66 monitor placed the relay in; null or absent when none did. */
   country?: string | null;
+  /** Hosting provider a NIP-66 monitor named (host.isp); null or absent when none did. */
+  cloud?: string | null;
   /** One of the Speedometer's verified competitors. */
   verified: boolean;
 }
@@ -133,6 +135,11 @@ export interface RelayDirectory {
   discovered: number;
   fetched_at: number;
   relays: DiscoveredRelay[];
+  /**
+   * Location of every relay a monitor placed, including relays ranked below the
+   * picker list's cap. Keyed by normalized wss:// URL.
+   */
+  locations?: Record<string, { country?: string | null; cloud?: string | null }>;
   error?: string;
 }
 

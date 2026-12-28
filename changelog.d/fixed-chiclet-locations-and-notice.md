@@ -1,0 +1,1 @@
+- Speedometer chiclets show each relay cloud and country on load, including a chosen relay the picker list left out, and PerformantRelay shows Cloudflare and its four regions. The "Recorded" leaderboard notice is gone; a failure to record still says so.

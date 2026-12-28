@@ -22,7 +22,6 @@ import { laneRun, replayRace } from "../lib/raceReplay.ts";
 import { formatMs } from "../lib/stats.ts";
 import { loadPicks, PICK_COUNT, savePicks, type Picks } from "../lib/competitors.ts";
 import { listedOnNostrWatch } from "../lib/nostrWatch.ts";
-import { relayCountry } from "../lib/relayGeo.ts";
 import { RELAY_URL, runRace, type DiscoveredRelay, type RaceLane, type RaceResult } from "../lib/relay.ts";
 import { DATE_TIME } from "../lib/dates.ts";
 import {
@@ -86,7 +85,7 @@ export default function Speedometer() {
     savePicks(next);
   };
   const rivals = picks.relays;
-  const subjectGeo = relayCountry(RELAY_URL, discovered);
+  const subjectGeo = t("speed.subjectCloud");
   /** One line about how the last race went onto the leaderboard. */
   const [boardStatus, setBoardStatus] = useState<string | null>(null);
   const [pings, setPings] = useState<number>(DEFAULT_PINGS);
@@ -105,16 +104,11 @@ export default function Speedometer() {
   const picked = rivals.length === PICK_COUNT;
   const ready = session.signedIn && !racing && picked;
 
-  /** How the race went onto the leaderboard, in one line. */
-  const recordedStatus = (out: RaceResult): string => {
+  /** A failure to record the race, if the leaderboard refused it. A recorded race needs no notice. */
+  const recordedStatus = (out: RaceResult): string | null => {
     const board = out.leaderboard;
-    if (!board.recorded) return out.leader === null ? t("board.notEligible") : t("board.submitFailed", { error: board.reason ?? "" });
-    const best = Object.entries(board.ranked)
-      .flatMap(([url, rank]) => (rank === null ? [] : [{ url, rank }]))
-      .sort((a, b) => a.rank - b.rank)[0];
-    return best
-      ? t("board.submitted", { relay: best.url === RELAY_URL ? "PerformantRelay" : host(best.url), rank: best.rank })
-      : t("board.submittedUnranked");
+    if (board.recorded) return null;
+    return out.leader === null ? t("board.notEligible") : t("board.submitFailed", { error: board.reason ?? "" });
   };
 
   /** The MCP runs the race from its own host and records it; the track then replays it. */
@@ -241,7 +235,7 @@ export default function Speedometer() {
               </span>
             </div>
             {subjectGeo && (
-              <span className="pick-geo" data-testid="pick-geo">
+              <span className="pick-geo" data-testid="pick-geo" title={subjectGeo}>
                 {subjectGeo}
               </span>
             )}

@@ -54,9 +54,9 @@ def test_nip66_keeps_fresh_race_ready_relays_most_watched_first():
     ]
     out = rd.relays_from_nip66(events, now=NOW, exclude=["wss://performant.tollbooth-dpyc.org"])
     assert out == [
-        {"url": "wss://busy.example", "name": "Busy", "monitors": 2, "rtt_open_ms": 250, "country": None},
-        {"url": "wss://quick.example", "name": "", "monitors": 1, "rtt_open_ms": 50, "country": None},
-        {"url": "wss://slow.example", "name": "", "monitors": 1, "rtt_open_ms": 900, "country": None},
+        {"url": "wss://busy.example", "name": "Busy", "monitors": 2, "rtt_open_ms": 250, "country": None, "cloud": None},
+        {"url": "wss://quick.example", "name": "", "monitors": 1, "rtt_open_ms": 50, "country": None, "cloud": None},
+        {"url": "wss://slow.example", "name": "", "monitors": 1, "rtt_open_ms": 900, "country": None, "cloud": None},
     ]
 
 
@@ -89,7 +89,7 @@ def test_verified_relays_lead_and_the_list_is_capped():
     found.insert(5, {"url": "wss://offchain.pub", "name": "Offchain", "monitors": 9, "rtt_open_ms": 80})
     out = rd.with_verified(found)
     assert [r["url"] for r in out[:3]] == list(rd.VERIFIED_RELAYS)
-    assert out[1] == {"url": "wss://offchain.pub", "name": "Offchain", "monitors": 9, "rtt_open_ms": 80, "verified": True}
+    assert out[1] == {"url": "wss://offchain.pub", "name": "Offchain", "monitors": 9, "rtt_open_ms": 80, "country": None, "cloud": None, "verified": True}
     assert len(out) == rd.MAX_RELAYS
     assert len({r["url"] for r in out}) == len(out)
     assert all(not r["verified"] for r in out[3:])
@@ -196,4 +196,43 @@ def test_nip66_reports_the_country_a_monitor_labelled():
     out = {r["url"]: r["country"] for r in rd.relays_from_nip66(events, now=NOW)}
     assert out == {"wss://us.example": "US", "wss://ie.example": "IE", "wss://odd.example": None, "wss://none.example": None}
     watch = rd.relays_from_nostr_watch({"relays": ["wss://a.example"]})
-    assert watch == [{"url": "wss://a.example", "name": "", "monitors": 0, "rtt_open_ms": None, "country": None}]
+    assert watch == [{"url": "wss://a.example", "name": "", "monitors": 0, "rtt_open_ms": None, "country": None, "cloud": None}]
+
+
+def test_nip66_reports_the_hosting_provider_and_a_country_on_a_g_tag():
+    events = [
+        monitor_event(
+            "wss://fly.example",
+            tags=[("l", "Fly.io, Inc.", "host.isp"), ("l", "US", "countryCode")],
+        ),
+        monitor_event(
+            "wss://old.example",
+            tags=[("g", "US", "countryCode"), ("g", "9q5ctr3m2", "geohash")],
+        ),
+    ]
+    out = {r["url"]: (r["country"], r["cloud"]) for r in rd.relays_from_nip66(events, now=NOW)}
+    assert out["wss://fly.example"] == ("US", "Fly.io, Inc.")
+    assert out["wss://old.example"] == ("US", None)
+
+
+async def test_locations_include_a_relay_ranked_below_the_picker_cap():
+    events = []
+    for i in range(rd.MAX_RELAYS + 5):
+        events.append(monitor_event(f"wss://busy{i}.example", monitor="m1", rtt=10))
+        events.append(monitor_event(f"wss://busy{i}.example", monitor="m2", rtt=10))
+    events.append(
+        monitor_event(
+            "wss://bunker.vanderwarker.family/",
+            monitor="m1",
+            rtt=690,
+            tags=[("l", "Akamai Technologies, Inc.", "host.isp"), ("l", "US", "countryCode")],
+        )
+    )
+    d, _ = discovery({"wss://m1": events})
+    out = await d.relays()
+    listed = {r["url"] for r in out["relays"]}
+    assert "wss://bunker.vanderwarker.family" not in listed
+    assert out["locations"]["wss://bunker.vanderwarker.family"] == {
+        "country": "US",
+        "cloud": "Akamai Technologies, Inc.",
+    }

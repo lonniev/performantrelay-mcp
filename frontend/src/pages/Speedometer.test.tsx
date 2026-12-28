@@ -213,17 +213,49 @@ describe("speedometer race on the MCP", () => {
 });
 
 describe("relay geo-location under the chiclets", () => {
-  it("shows each picked relay's monitored country under its chiclet, and nothing where no monitor placed it", async () => {
+  it("shows each picked relay's cloud and country under its chiclet, including a relay the picker list dropped", async () => {
     const d = directory();
     d.relays = d.relays.map((r) =>
-      r.url === "wss://offchain.pub" ? { ...r, country: "US" } : r.url === "wss://relay.snort.social" ? { ...r, country: "IE" } : r,
+      r.url === "wss://offchain.pub"
+        ? { ...r, country: "US", cloud: "IncogNet LLC" }
+        : r.url === "wss://relay.snort.social"
+          ? { ...r, country: "IE" }
+          : r,
     );
+    d.locations = {
+      "wss://offchain.pub": { country: "US", cloud: "IncogNet LLC" },
+      "wss://relay.snort.social": { country: "IE", cloud: null },
+    };
     vi.mocked(discoverPublicRelays).mockResolvedValue(d);
     show();
     const competition = screen.getByTestId("competition");
-    await waitFor(() => expect(within(competition).getAllByTestId("pick-geo").map((g) => g.textContent)).toEqual(["Ireland", "United States"]));
-    // relay.primal.net has no monitored country, and PerformantRelay is not monitored: no geo line for them.
-    expect(within(screen.getByTestId("subject")).queryByTestId("pick-geo")).toBeNull();
+    await waitFor(() =>
+      expect(within(competition).getAllByTestId("pick-geo").map((g) => g.textContent)).toEqual(["Ireland", "IncogNet LLC · United States"]),
+    );
+    expect(within(screen.getByTestId("subject")).getByTestId("pick-geo")).toHaveTextContent("Cloudflare · 4 regions");
+  });
+
+  it("shows a chosen relay's location from the uncapped locations map", async () => {
+    localStorage.setItem(
+      "performantrelay:speedometer:competitors:v1",
+      JSON.stringify({ relays: ["wss://offchain.pub", "wss://futarchyhub.com/relay", "wss://bunker.vanderwarker.family"], custom: null }),
+    );
+    const d = directory();
+    d.locations = {
+      "wss://offchain.pub": { country: "US", cloud: "IncogNet LLC" },
+      "wss://futarchyhub.com/relay": { country: "US", cloud: "Fly.io, Inc." },
+      "wss://bunker.vanderwarker.family": { country: "US", cloud: "Akamai Technologies, Inc." },
+    };
+    vi.mocked(discoverPublicRelays).mockResolvedValue(d);
+    show();
+    const competition = screen.getByTestId("competition");
+    await waitFor(() =>
+      expect(within(competition).getAllByTestId("pick-geo").map((g) => g.textContent)).toEqual([
+        "IncogNet LLC · United States",
+        "Fly.io, Inc. · United States",
+        "Akamai Technologies, Inc. · United States",
+      ]),
+    );
   });
 });
 
@@ -390,7 +422,8 @@ describe("speedometer leaderboard", () => {
       "delivered",
     ]);
     expect(screen.getByTestId("readout-relay.primal.net")).toHaveTextContent("5/5 · 220 ms");
-    expect(await screen.findByTestId("board-status")).toHaveTextContent("Recorded · PerformantRelay is #1");
+    expect(screen.queryByTestId("board-status")).toBeNull();
+    expect(screen.queryByText(/Recorded/)).toBeNull();
     await waitFor(() => expect(getRaceLeaderboard).toHaveBeenCalledTimes(2));
   });
 

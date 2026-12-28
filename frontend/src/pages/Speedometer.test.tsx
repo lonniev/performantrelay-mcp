@@ -156,8 +156,8 @@ const show = () =>
     </MemoryRouter>,
   );
 
-/** The race controls' Run button, the only "Run the race" on the page. */
-const runButton = () => screen.getByRole("button", { name: "Run the race" });
+/** The race controls' Race! button, the only one on the page. */
+const runButton = () => screen.getByRole("button", { name: "Race!" });
 
 beforeEach(() => {
   state.npub = patronNpub;
@@ -190,7 +190,23 @@ describe("speedometer race on the MCP", () => {
     show();
     await waitFor(() => expect(runButton()).toBeEnabled());
     expect(screen.queryByText(/isn't funded on PerformantRelay/)).toBeNull();
-    expect(screen.getByTestId("board-where")).toHaveTextContent("Races run from AWS us-east-1 (Virginia)");
+    expect(screen.queryByTestId("board-where")).toBeNull();
+    expect(screen.queryByText(/Races run from AWS/)).toBeNull();
+  });
+});
+
+describe("relay geo-location under the chiclets", () => {
+  it("shows each picked relay's monitored country under its chiclet, and nothing where no monitor placed it", async () => {
+    const d = directory();
+    d.relays = d.relays.map((r) =>
+      r.url === "wss://offchain.pub" ? { ...r, country: "US" } : r.url === "wss://relay.snort.social" ? { ...r, country: "IE" } : r,
+    );
+    vi.mocked(discoverPublicRelays).mockResolvedValue(d);
+    show();
+    const competition = screen.getByTestId("competition");
+    await waitFor(() => expect(within(competition).getAllByTestId("pick-geo").map((g) => g.textContent)).toEqual(["Ireland", "United States"]));
+    // relay.primal.net has no monitored country, and PerformantRelay is not monitored: no geo line for them.
+    expect(within(screen.getByTestId("subject")).queryByTestId("pick-geo")).toBeNull();
   });
 });
 
@@ -220,7 +236,8 @@ describe("speedometer layout", () => {
   it("runs only with exactly 3 competitors, picked from the discovered relays", async () => {
     show();
     await waitFor(() => expect(runButton()).toBeEnabled());
-    expect(screen.getByTestId("race-plan")).toHaveTextContent("Relays: 4 · Pings: 5");
+    expect(screen.queryByTestId("race-plan")).toBeNull();
+    expect(screen.queryByText(/Relays: \d/)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Remove offchain.pub" }));
     expect(screen.getByTestId("race-plan")).toHaveTextContent("Pick 3 competitors to race");
     expect(runButton()).toBeDisabled();
@@ -241,7 +258,7 @@ describe("speedometer layout", () => {
 
     expect(screen.queryByTestId("picker-panel")).toBeNull();
     fireEvent.click(screen.getByRole("radio", { name: "20" }));
-    expect(screen.getByTestId("race-plan")).toHaveTextContent("Relays: 4 · Pings: 20");
+    expect(screen.queryByTestId("race-plan")).toBeNull();
     expect(runButton()).toBeEnabled();
     fireEvent.click(runButton());
     await waitFor(() => expect(runRace).toHaveBeenCalledTimes(1));
@@ -547,7 +564,8 @@ describe("speedometer single-pane cockpit", () => {
     const { container } = show();
     expect(container.querySelector(".page-cockpit")).not.toBeNull();
     expect(screen.getByTestId("cockpit-bar")).toContainElement(runButton());
-    expect(screen.getByTestId("cockpit-bar")).toContainElement(screen.getByTestId("race-plan"));
+    expect(runButton().closest(".cockpit-run")).not.toBeNull();
+    expect(runButton().querySelector("svg.lucide-flag")).not.toBeNull();
   });
 });
 
@@ -695,7 +713,7 @@ describe("speedometer sample preview", () => {
     expect(banner).toHaveTextContent("These are example timings, not a measurement.");
     // The banner carries no second run button; the control bar's is the only one.
     expect(within(banner).queryAllByRole("button")).toHaveLength(0);
-    expect(screen.getAllByRole("button", { name: "Run the race" })).toHaveLength(1);
+    expect(screen.getAllByRole("button", { name: "Race!" })).toHaveLength(1);
     const ghost = screen.getByTestId("sample-preview");
     expect(ghost).toHaveClass("sample-ghost");
     expect(ghost).toHaveAttribute("aria-hidden", "true");

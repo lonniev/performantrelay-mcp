@@ -120,6 +120,8 @@ export interface DiscoveredRelay {
   /** NIP-66 monitors that saw it in the last day; 0 when it came from a fallback list. */
   monitors: number;
   rtt_open_ms: number | null;
+  /** ISO 3166-1 alpha-2 country a NIP-66 monitor placed the relay in; null or absent when none did. */
+  country?: string | null;
   /** One of the Speedometer's verified competitors. */
   verified: boolean;
 }

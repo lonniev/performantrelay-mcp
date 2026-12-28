@@ -20,6 +20,7 @@ import { laneRun, replayRace } from "../lib/raceReplay.ts";
 import { formatMs } from "../lib/stats.ts";
 import { loadPicks, PICK_COUNT, savePicks, type Picks } from "../lib/competitors.ts";
 import { listedOnNostrWatch } from "../lib/nostrWatch.ts";
+import { relayCountry } from "../lib/relayGeo.ts";
 import { RELAY_URL, runRace, type DiscoveredRelay, type RaceResult } from "../lib/relay.ts";
 import {
   DEFAULT_PINGS,
@@ -43,7 +44,7 @@ interface LiveRelay {
 }
 
 /** The verified competitors, listed while relay discovery is loading or unavailable. */
-const VERIFIED: DiscoveredRelay[] = PUBLIC_RELAYS.map((url) => ({ url, name: "", monitors: 0, rtt_open_ms: null, verified: true }));
+const VERIFIED: DiscoveredRelay[] = PUBLIC_RELAYS.map((url) => ({ url, name: "", monitors: 0, rtt_open_ms: null, country: null, verified: true }));
 
 const emptyRun = (url: string): RelayRun => ({ url, connectMs: null, readMs: null, pings: [], error: null });
 
@@ -89,6 +90,7 @@ export default function Speedometer() {
     savePicks(next);
   };
   const rivals = picks.relays;
+  const subjectGeo = relayCountry(RELAY_URL, discovered);
   /** One line about how the last race went onto the leaderboard. */
   const [boardStatus, setBoardStatus] = useState<string | null>(null);
   const [pings, setPings] = useState<number>(DEFAULT_PINGS);
@@ -104,7 +106,6 @@ export default function Speedometer() {
   const racing = phase === "running" || phase === "racing";
   const picked = rivals.length === PICK_COUNT;
   const ready = session.signedIn && !racing && picked;
-  const relayCount = 1 + rivals.length;
 
   /** How the race went onto the leaderboard, in one line. */
   const recordedStatus = (out: RaceResult): string => {
@@ -225,20 +226,27 @@ export default function Speedometer() {
 
         <div className="cockpit-group" data-testid="subject">
           <FieldLabel label={t("speed.subject")} tip={t("speed.subjectTip")} />
-          <div
-            className="cockpit-pill"
-            style={{
-              borderColor: "var(--tb-accent)",
-              background: "color-mix(in srgb, var(--tb-accent) 8%, var(--tb-surface))",
-            }}
-          >
-            <Gauge size={15} aria-hidden className="text-[var(--tb-accent)]" />
-            <span className="font-semibold">PerformantRelay</span>
-            <span className="hidden font-mono text-xs text-[var(--tb-muted)] 2xl:inline">{host(RELAY_URL)}</span>
-            <span className="status-badge badge-active inline-flex items-center gap-1" title={t("speed.always")}>
-              <Lock size={12} aria-hidden />
-              <span className="hidden 2xl:inline">{t("speed.always")}</span>
-            </span>
+          <div className="pick-stack">
+            <div
+              className="cockpit-pill"
+              style={{
+                borderColor: "var(--tb-accent)",
+                background: "color-mix(in srgb, var(--tb-accent) 8%, var(--tb-surface))",
+              }}
+            >
+              <Gauge size={15} aria-hidden className="text-[var(--tb-accent)]" />
+              <span className="font-semibold">PerformantRelay</span>
+              <span className="hidden font-mono text-xs text-[var(--tb-muted)] 2xl:inline">{host(RELAY_URL)}</span>
+              <span className="status-badge badge-active inline-flex items-center gap-1" title={t("speed.always")}>
+                <Lock size={12} aria-hidden />
+                <span className="hidden 2xl:inline">{t("speed.always")}</span>
+              </span>
+            </div>
+            {subjectGeo && (
+              <span className="pick-geo" data-testid="pick-geo">
+                {subjectGeo}
+              </span>
+            )}
           </div>
         </div>
 
@@ -271,6 +279,11 @@ export default function Speedometer() {
         </div>
 
         <div className="cockpit-run">
+          {!picked && (
+            <span className="text-xs text-[var(--tb-muted)]" data-testid="race-plan">
+              {t("speed.needThree", { count: PICK_COUNT })}
+            </span>
+          )}
           <button
             type="button"
             {...tourTarget("speedometer.run")}
@@ -279,12 +292,9 @@ export default function Speedometer() {
             title={t("speed.runTip")}
             onClick={() => void race()}
           >
-            <Trophy size={13} aria-hidden />
+            <Flag size={14} aria-hidden />
             {phase === "running" ? t("speed.running") : t("speed.run")}
           </button>
-          <span className="text-xs text-[var(--tb-muted)]" data-testid="race-plan">
-            {picked ? t("speed.plan", { relays: relayCount, pings }) : t("speed.needThree", { count: PICK_COUNT })}
-          </span>
         </div>
         <Leaderboard
           board={leaderboard.data?.board ?? null}

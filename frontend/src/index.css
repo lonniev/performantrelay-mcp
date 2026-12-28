@@ -504,6 +504,22 @@ body {
 .relay-picker {
   position: relative;
 }
+/* A relay-choosing chiclet with its relay's geo-location underneath. */
+.pick-stack {
+  display: inline-grid;
+  justify-items: center;
+  gap: 0.125rem;
+  min-width: 0;
+}
+.pick-geo {
+  max-width: 13rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.66rem;
+  line-height: 1.1;
+  color: var(--tb-muted);
+}
 .pick-slot {
   display: inline-flex;
   align-items: center;
@@ -642,13 +658,6 @@ body {
 .leaderboard-head [role="status"] {
   white-space: normal;
 }
-/* "Official races · AWS us-east-1 (Virginia)": the one vantage point every row was measured from. */
-.leaderboard-where {
-  font-size: 0.68rem;
-  color: var(--tb-muted);
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
 .leaderboard-empty {
   font-size: 0.8125rem;
   color: var(--tb-muted);
@@ -717,11 +726,14 @@ body {
     grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
   }
 }
+/* The Race! button sits at the right end of its row, where it is easy to find. */
 .cockpit-run {
   display: flex;
   align-items: center;
+  justify-content: flex-end;
   gap: 0.625rem;
   min-height: 2.125rem;
+  margin-left: auto;
 }
 .chip-sm {
   min-height: 2.125rem;
@@ -776,11 +788,11 @@ body {
   grid-area: readout;
   margin-top: 0;
   font-size: 1.375rem;
-  text-align: left;
+  text-align: right;
 }
 .cockpit-rivals .gauge-readout + div {
   grid-area: pills;
-  justify-content: flex-start;
+  justify-content: flex-end;
 }
 .cockpit-rivals .gauge-laps {
   grid-area: laps;

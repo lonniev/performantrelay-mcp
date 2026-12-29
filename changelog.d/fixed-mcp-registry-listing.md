@@ -1,0 +1,1 @@
+- MCP Registry listing: the `server.json` description fits the 100-character limit, and the README names this service as part of the Tollbooth DPYC™ family.

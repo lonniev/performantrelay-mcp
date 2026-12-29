@@ -75,6 +75,13 @@ cd frontend && npm ci && npm run build
 | `TOLLBOOTH_NOSTR_OPERATOR_NSEC` | Operator identity; also signs NIP-98 relay management calls |
 | `PERFORMANT_RELAY_URL` | Relay, default `wss://performant.tollbooth-dpyc.org` |
 
+<!-- dpyc-family -->
+## Part of Tollbooth DPYC™
+
+This service is one of the Tollbooth DPYC™ family of MCP servers.
+Browse them all in the [MCP catalog](https://cafe.tollbooth-dpyc.com/collections/mcps).
+The [DPYC Oracle](https://dpyc-oracle.fastmcp.app/mcp) lists the live network with its free `list_services` tool.
+
 ## License
 
 Apache-2.0
